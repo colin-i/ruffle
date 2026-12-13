@@ -4,11 +4,14 @@
 
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
+use crate::avm1::globals::array::ArrayBuilder;
+use crate::avm1::object::NativeObject;
 use crate::avm1::property_decl::{DeclContext, StaticDeclarations};
 use crate::avm1::{Object, Value};
 use crate::display_object::StageDisplayState;
 use crate::string::{AvmString, WStr, WString};
 use ruffle_macros::istr;
+use ruffle_render::backend::Context3DProfile;
 
 const OBJECT_DECLS: StaticDeclarations = declare_static_properties! {
     "align" => property(align, set_align);
@@ -17,12 +20,92 @@ const OBJECT_DECLS: StaticDeclarations = declare_static_properties! {
     "width" => property(width);
     "showMenu" => property(show_menu, set_show_menu);
     "displayState" => property(display_state, set_display_state);
+    "stage3Ds" => property(stage3ds);
+};
+
+const STAGE3D_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
+    "context3D" => property(stage3d_context3d);
+    "requestContext3D" => method(request_context3d);
 };
 
 pub fn create<'gc>(context: &mut DeclContext<'_, 'gc>) -> Object<'gc> {
     let stage = Object::new(context.strings, Some(context.object_proto));
     context.define_properties_on(stage, OBJECT_DECLS(context));
     stage
+}
+
+fn stage3ds<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    _this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let stage3ds = activation.context.stage.stage3ds().to_vec();
+    let object_proto = activation.prototypes().object;
+    let proxies: Vec<Value<'gc>> = stage3ds
+        .iter()
+        .map(|stage3d| {
+            let proxy = Object::new_with_native(
+                activation.strings(),
+                Some(object_proto),
+                NativeObject::Stage3D(*stage3d),
+            );
+            let mut context = DeclContext::from_activation(activation);
+            context.define_properties_on(proxy, STAGE3D_PROXY_DECLS(&context));
+            proxy.into()
+        })
+        .collect();
+    Ok(ArrayBuilder::new(activation).with(proxies).into())
+}
+
+fn stage3d_context3d<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Stage3D(stage3d) = this.native() else {
+        return Ok(Value::Null);
+    };
+    let Some(context3d) = stage3d.context3d() else {
+        return Ok(Value::Null);
+    };
+    let object_proto = activation.prototypes().object;
+    let proxy = Object::new_with_native(
+        activation.strings(),
+        Some(object_proto),
+        NativeObject::Context3D(context3d),
+    );
+    Ok(proxy.into())
+}
+
+fn request_context3d<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Stage3D(stage3d) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+
+    let profile = args
+        .get(1)
+        .unwrap_or(&Value::Undefined)
+        .coerce_to_string(activation)?;
+    let profile = profile.as_wstr();
+    let profile = if profile == b"baselineConstrained" {
+        Context3DProfile::BaselineConstrained
+    } else if profile == b"baselineExtended" {
+        Context3DProfile::BaselineExtended
+    } else if profile == b"standard" {
+        Context3DProfile::Standard
+    } else if profile == b"standardConstrained" {
+        Context3DProfile::StandardConstrained
+    } else if profile == b"standardExtended" {
+        Context3DProfile::StandardExtended
+    } else {
+        Context3DProfile::Baseline
+    };
+    stage3d.set_requesting_context3d(activation.gc(), profile);
+    Ok(Value::Undefined)
 }
 
 fn align<'gc>(

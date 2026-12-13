@@ -1,0 +1,4 @@
+Stage3D count: 4
+Stage3D[0] type: object
+Stage3D[4] is undefined: true
+requestContext3D type: function

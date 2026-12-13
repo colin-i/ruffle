@@ -24,6 +24,7 @@ use crate::avm1::globals::xml_socket::XmlSocket;
 use crate::avm1::object::super_object::SuperObject;
 use crate::avm1::xml::XmlNode;
 use crate::avm1::{Activation, Error, Value};
+use crate::avm2::object::{Context3DObject, Stage3DObject};
 use crate::bitmap::bitmap_data::BitmapData;
 use crate::display_object::{
     Avm1Button, DisplayObject, EditText, MovieClip, TDisplayObject as _, Video,
@@ -94,6 +95,8 @@ pub enum NativeObject<'gc> {
     Button(Avm1Button<'gc>),
     EditText(EditText<'gc>),
     Video(Video<'gc>),
+    Stage3D(Stage3DObject<'gc>),
+    Context3D(Context3DObject<'gc>),
 
     Date(Gc<'gc, Cell<Date>>),
     BlurFilter(BlurFilter<'gc>),
