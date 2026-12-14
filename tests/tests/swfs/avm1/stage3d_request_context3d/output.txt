@@ -1,2 +1,16 @@
 Context3D before request is null: true
 Context3D after request: object
+VertexBuffer3D: object
+IndexBuffer3D: object
+Program3D: object
+Program3D upload: function
+Buffer uploads: ok
+Program3D shaders uploaded: ok
+Program constants: ok
+Texture upload and binding: ok
+Sampler state: ok
+Render target: ok
+Program, vertex binding, and triangle draw: ok
+Back buffer restored: ok
+Render texture sampled: ok
+Context3D state and frame calls: ok
