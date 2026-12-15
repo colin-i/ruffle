@@ -1,4 +1,5 @@
 Context3D before request is null: true
+Stage3D properties: true
 Context3D after request: object
 VertexBuffer3D: object
 IndexBuffer3D: object
@@ -9,8 +10,15 @@ Program3D shaders uploaded: ok
 Program constants: ok
 Texture upload and binding: ok
 Sampler state: ok
+Scissor rectangle: ok
 Render target: ok
 Program, vertex binding, and triangle draw: ok
+Scissor reset: ok
 Back buffer restored: ok
+Stencil state: ok
+Vertex color shader draw: ok
 Render texture sampled: ok
+Invalid AGAL upload throws: true
+Selecting invalid Program3D throws: true
+Draw after invalid upload: ok
 Context3D state and frame calls: ok

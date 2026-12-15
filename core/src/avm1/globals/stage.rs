@@ -13,9 +13,9 @@ use crate::display_object::StageDisplayState;
 use crate::string::{AvmString, WStr, WString};
 use ruffle_macros::istr;
 use ruffle_render::backend::{
-    Context3DBlendFactor, Context3DCompareMode, Context3DProfile, Context3DTextureFilter,
-    Context3DTextureFormat, Context3DTriangleFace, Context3DVertexBufferFormat, Context3DWrapMode,
-    ProgramType,
+    Context3DBlendFactor, Context3DCompareMode, Context3DProfile, Context3DStencilAction,
+    Context3DTextureFilter, Context3DTextureFormat, Context3DTriangleFace,
+    Context3DVertexBufferFormat, Context3DWrapMode, ProgramType,
 };
 
 const OBJECT_DECLS: StaticDeclarations = declare_static_properties! {
@@ -31,6 +31,9 @@ const OBJECT_DECLS: StaticDeclarations = declare_static_properties! {
 const STAGE3D_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
     "context3D" => property(stage3d_context3d);
     "requestContext3D" => method(request_context3d);
+    "x" => property(stage3d_x, set_stage3d_x);
+    "y" => property(stage3d_y, set_stage3d_y);
+    "visible" => property(stage3d_visible, set_stage3d_visible);
 };
 
 const CONTEXT3D_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
@@ -49,6 +52,9 @@ const CONTEXT3D_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
     "setSamplerStateAt" => method(set_sampler_state_at);
     "setRenderToTexture" => method(set_render_to_texture);
     "setRenderToBackBuffer" => method(set_render_to_back_buffer);
+    "setScissorRectangle" => method(set_scissor_rectangle);
+    "setStencilActions" => method(set_stencil_actions);
+    "setStencilReferenceValue" => method(set_stencil_reference_value);
     "setCulling" => method(set_culling);
     "setColorMask" => method(set_color_mask);
     "setDepthTest" => method(set_depth_test);
@@ -120,6 +126,75 @@ fn stage3d_context3d<'gc>(
     let mut decl_context = DeclContext::from_activation(activation);
     decl_context.define_properties_on(proxy, CONTEXT3D_PROXY_DECLS(&decl_context));
     Ok(proxy.into())
+}
+
+fn stage3d_x<'gc>(
+    _activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Stage3D(stage3d) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    Ok(stage3d.x().into())
+}
+
+fn set_stage3d_x<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    if let NativeObject::Stage3D(stage3d) = this.native() {
+        let x = args.get_value(0).coerce_to_f64(activation)?;
+        stage3d.set_x(x);
+    }
+    Ok(Value::Undefined)
+}
+
+fn stage3d_y<'gc>(
+    _activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Stage3D(stage3d) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    Ok(stage3d.y().into())
+}
+
+fn set_stage3d_y<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    if let NativeObject::Stage3D(stage3d) = this.native() {
+        let y = args.get_value(0).coerce_to_f64(activation)?;
+        stage3d.set_y(y);
+    }
+    Ok(Value::Undefined)
+}
+
+fn stage3d_visible<'gc>(
+    _activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Stage3D(stage3d) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    Ok(stage3d.visible().into())
+}
+
+fn set_stage3d_visible<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    if let NativeObject::Stage3D(stage3d) = this.native() {
+        let visible = args.get_value(0).as_bool(activation.swf_version());
+        stage3d.set_visible(visible);
+    }
+    Ok(Value::Undefined)
 }
 
 fn request_context3d<'gc>(
@@ -498,7 +573,11 @@ fn upload_program<'gc>(
         .context3d()
         .upload_shaders(program, vertex_shader, fragment_shader)
     {
-        tracing::warn!("AVM1 Program3D.upload failed: {error:?}");
+        let error = AvmString::new_utf8(
+            activation.gc(),
+            format!("Program3D.upload failed: {error:?}"),
+        );
+        return Err(Error::ThrownValue(error.into()));
     }
     Ok(Value::Undefined)
 }
@@ -520,14 +599,25 @@ fn array_to_bytes<'gc>(
 }
 
 fn set_program<'gc>(
-    _activation: &mut Activation<'_, 'gc>,
+    activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
         let program = match args.first().copied() {
             Some(Value::Object(program)) => match program.native() {
-                NativeObject::Program3D(program) => Some(program),
+                NativeObject::Program3D(program)
+                    if program.shader_module_handle().borrow().is_some() =>
+                {
+                    Some(program)
+                }
+                NativeObject::Program3D(_) => {
+                    let error = AvmString::new_utf8(
+                        activation.gc(),
+                        "Program3D has no successfully uploaded shaders",
+                    );
+                    return Err(Error::ThrownValue(error.into()));
+                }
                 _ => None,
             },
             _ => None,
@@ -630,6 +720,94 @@ fn set_render_to_back_buffer<'gc>(
     if let NativeObject::Context3D(context3d) = this.native() {
         context3d.set_render_to_back_buffer();
     }
+    Ok(Value::Undefined)
+}
+
+fn set_scissor_rectangle<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Context3D(context3d) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    let rectangle = args
+        .try_get_object(activation, 0)?
+        .map(|object| crate::avm1::globals::movie_clip::object_to_rectangle(activation, object))
+        .transpose()?
+        .flatten();
+    context3d.set_scissor_rectangle(rectangle);
+    Ok(Value::Undefined)
+}
+
+fn set_stencil_actions<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Context3D(context3d) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    let triangle_face = args
+        .get(0)
+        .unwrap_or(&Value::Undefined)
+        .coerce_to_string(activation)?
+        .parse()
+        .unwrap_or(Context3DTriangleFace::FrontAndBack);
+    let compare_mode = args
+        .get(1)
+        .unwrap_or(&Value::Undefined)
+        .coerce_to_string(activation)?
+        .parse()
+        .unwrap_or(Context3DCompareMode::Always);
+    let on_both_pass = args
+        .get(2)
+        .unwrap_or(&Value::Undefined)
+        .coerce_to_string(activation)?
+        .parse()
+        .unwrap_or(Context3DStencilAction::Keep);
+    let on_depth_fail = args
+        .get(3)
+        .unwrap_or(&Value::Undefined)
+        .coerce_to_string(activation)?
+        .parse()
+        .unwrap_or(Context3DStencilAction::Keep);
+    let on_depth_pass_stencil_fail = args
+        .get(4)
+        .unwrap_or(&Value::Undefined)
+        .coerce_to_string(activation)?
+        .parse()
+        .unwrap_or(Context3DStencilAction::Keep);
+    context3d.set_stencil_actions(
+        triangle_face,
+        compare_mode,
+        on_both_pass,
+        on_depth_fail,
+        on_depth_pass_stencil_fail,
+    );
+    Ok(Value::Undefined)
+}
+
+fn set_stencil_reference_value<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Context3D(context3d) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    let reference_value = args.get_i32(activation, 0)? as u32;
+    let read_mask = args
+        .get_optional(1)
+        .map(|value| value.coerce_to_u32(activation))
+        .transpose()?
+        .unwrap_or(255);
+    let write_mask = args
+        .get_optional(2)
+        .map(|value| value.coerce_to_u32(activation))
+        .transpose()?
+        .unwrap_or(255);
+    context3d.set_stencil_reference_value(reference_value, read_mask, write_mask);
     Ok(Value::Undefined)
 }
 
