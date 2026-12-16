@@ -1,6 +1,8 @@
 Context3D before request is null: true
 Stage3D properties: true
 Context3D after request: object
+Context3D profile: baseline
+Back buffer size: 550x400
 VertexBuffer3D: object
 IndexBuffer3D: object
 Program3D: object
@@ -8,8 +10,19 @@ Program3D upload: function
 Buffer uploads: ok
 Program3D shaders uploaded: ok
 Program constants: ok
+Short program constants rejected: true
+Out-of-range program constants rejected: true
+Program matrix constants: ok
 Texture upload and binding: ok
+Invalid texture sampler rejected: true
+Invalid sampler state index rejected: true
+Rectangle texture creation, upload, and binding: ok
+Invalid cube surface rejected: true
+Invalid 2D texture surface rejected: true
+Cube texture creation, face uploads, and binding: ok
 Sampler state: ok
+Anisotropic sampler state: ok
+Cube texture sampled: ok
 Scissor rectangle: ok
 Render target: ok
 Program, vertex binding, and triangle draw: ok
@@ -21,4 +34,6 @@ Render texture sampled: ok
 Invalid AGAL upload throws: true
 Selecting invalid Program3D throws: true
 Draw after invalid upload: ok
+drawToBitmapData captures magenta triangle: true
 Context3D state and frame calls: ok
+Context3D dispose clears Stage3D context: true

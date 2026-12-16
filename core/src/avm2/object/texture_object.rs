@@ -24,6 +24,7 @@ impl<'gc> TextureObject<'gc> {
         context3d: Context3DObject<'gc>,
         handle: Rc<dyn Texture>,
         original_format: Context3DTextureFormat,
+        is_cube: bool,
         class: ClassObject<'gc>,
     ) -> Object<'gc> {
         TextureObject(Gc::new(
@@ -32,6 +33,7 @@ impl<'gc> TextureObject<'gc> {
                 base: ScriptObjectData::new(class),
                 context3d,
                 original_format,
+                is_cube,
                 handle,
             },
         ))
@@ -40,6 +42,10 @@ impl<'gc> TextureObject<'gc> {
 
     pub fn original_format(self) -> Context3DTextureFormat {
         self.0.original_format
+    }
+
+    pub fn is_cube(self) -> bool {
+        self.0.is_cube
     }
 
     pub fn handle(self) -> Rc<dyn Texture> {
@@ -62,6 +68,8 @@ pub struct TextureObjectData<'gc> {
 
     #[collect(require_static)]
     original_format: Context3DTextureFormat,
+
+    is_cube: bool,
 
     #[collect(require_static)]
     handle: Rc<dyn Texture>,
