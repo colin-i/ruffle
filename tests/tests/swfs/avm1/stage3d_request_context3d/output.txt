@@ -1,31 +1,64 @@
 Context3D before request is null: true
+Stage3D identity preserved: true
 Stage3D properties: true
+Invalid Stage3D coordinate rejected: true
+Invalid Context3D profile rejected: true
+Empty matching profiles rejected: true
+Invalid matching profile entry rejected: true
+onContext3DCreate fired: true
 Context3D after request: object
+Context3D identity preserved: true
+Context3D enableErrorChecking: true
 Context3D profile: baseline
+Context3D driverInfo: Dummy Ruffle driver
+Max back buffer size: 2048x2048
 Back buffer size: 550x400
+Invalid back buffer size rejected: true
 VertexBuffer3D: object
 IndexBuffer3D: object
 Program3D: object
 Program3D upload: function
 Buffer uploads: ok
+Invalid vertex buffer stride rejected: true
+Invalid index buffer size rejected: true
+Short vertex buffer upload rejected: true
+Dynamic buffer creation and dispose: ok
+Invalid buffer usage rejected: true
 Program3D shaders uploaded: ok
 Program constants: ok
 Short program constants rejected: true
 Out-of-range program constants rejected: true
 Program matrix constants: ok
+Out-of-range matrix constants rejected: true
 Texture upload and binding: ok
+Oversized texture upload rejected: true
 Invalid texture sampler rejected: true
 Invalid sampler state index rejected: true
+Invalid texture format rejected: true
+Invalid program type rejected: true
+Invalid matrix rejected: true
+Invalid culling mode rejected: true
+Invalid depth compare mode rejected: true
+Invalid blend factor rejected: true
+Invalid stencil face rejected: true
 Rectangle texture creation, upload, and binding: ok
+Invalid cube upload side rejected: true
 Invalid cube surface rejected: true
 Invalid 2D texture surface rejected: true
 Cube texture creation, face uploads, and binding: ok
 Sampler state: ok
 Anisotropic sampler state: ok
+Invalid sampler wrap rejected: true
+Invalid sampler mipfilter rejected: true
 Cube texture sampled: ok
 Scissor rectangle: ok
 Render target: ok
 Program, vertex binding, and triangle draw: ok
+Negative vertex attribute index rejected: true
+Out-of-range vertex attribute index rejected: true
+Out-of-range vertex buffer offset rejected: true
+Invalid vertex format rejected: true
+Vertex buffer unbinding: ok
 Scissor reset: ok
 Back buffer restored: ok
 Stencil state: ok
@@ -33,7 +66,11 @@ Vertex color shader draw: ok
 Render texture sampled: ok
 Invalid AGAL upload throws: true
 Selecting invalid Program3D throws: true
+Selecting disposed Program3D throws: true
+Texture dispose: ok
 Draw after invalid upload: ok
+Out-of-range triangle draw rejected: true
 drawToBitmapData captures magenta triangle: true
 Context3D state and frame calls: ok
+Draw without clear rejected: true
 Context3D dispose clears Stage3D context: true

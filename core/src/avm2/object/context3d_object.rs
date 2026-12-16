@@ -8,7 +8,9 @@ use crate::avm2::value::Value;
 use crate::avm2_stub_method;
 use crate::bitmap::bitmap_data::BitmapRawData;
 use crate::context::{RenderContext, UpdateContext};
-use gc_arena::{Collect, Gc, GcWeak};
+use gc_arena::barrier::unlock;
+use gc_arena::lock::Lock;
+use gc_arena::{Collect, Gc, GcWeak, Mutation};
 use naga_agal::AgalError;
 use ruffle_common::utils::HasPrefixField;
 use ruffle_render::backend::{
@@ -48,12 +50,30 @@ impl<'gc> Context3DObject<'gc> {
                 base: ScriptObjectData::new(class),
                 render_context: Cell::new(Some(context3d)),
                 stage3d,
+                avm1_object: Lock::new(None),
+                enable_error_checking: Cell::new(false),
             },
         ))
     }
 
     pub fn stage3d(self) -> Stage3DObject<'gc> {
         self.0.stage3d
+    }
+
+    pub fn avm1_object(self) -> Option<crate::avm1::Object<'gc>> {
+        self.0.avm1_object.get()
+    }
+
+    pub fn set_avm1_object(self, mc: &Mutation<'gc>, object: crate::avm1::Object<'gc>) {
+        unlock!(Gc::write(mc, self.0), Context3DData, avm1_object).set(Some(object));
+    }
+
+    pub fn enable_error_checking(self) -> bool {
+        self.0.enable_error_checking.get()
+    }
+
+    pub fn set_enable_error_checking(self, enable: bool) {
+        self.0.enable_error_checking.set(enable);
     }
 
     pub fn with_context_3d<R>(self, f: impl FnOnce(&mut dyn Context3D) -> R) -> R {
@@ -509,6 +529,10 @@ pub struct Context3DData<'gc> {
     render_context: Cell<Option<Box<dyn Context3D>>>,
 
     stage3d: Stage3DObject<'gc>,
+
+    avm1_object: Lock<Option<crate::avm1::Object<'gc>>>,
+
+    enable_error_checking: Cell<bool>,
 }
 
 impl<'gc> TObject<'gc> for Context3DObject<'gc> {

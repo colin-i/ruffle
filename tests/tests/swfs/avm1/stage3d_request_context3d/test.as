@@ -1,5 +1,6 @@
 var stage3d = Stage.stage3Ds[0];
 trace("Context3D before request is null: " + (stage3d.context3D == null));
+trace("Stage3D identity preserved: " + (Stage.stage3Ds[0] == stage3d));
 stage3d.x = 0;
 stage3d.y = 0;
 stage3d.visible = false;
@@ -8,15 +9,60 @@ stage3dProperties = stage3d.y == 0 && stage3dProperties;
 stage3dProperties = !stage3d.visible && stage3dProperties;
 stage3d.visible = true;
 trace("Stage3D properties: " + stage3dProperties);
+var invalidCoordCaught = false;
+try {
+    stage3d.x = -9000;
+} catch (error) {
+    invalidCoordCaught = true;
+}
+trace("Invalid Stage3D coordinate rejected: " + invalidCoordCaught);
 
-stage3d.requestContext3D();
+var invalidProfileCaught = false;
+try {
+    stage3d.requestContext3D("auto", "invalidProfile");
+} catch (error) {
+    invalidProfileCaught = true;
+}
+trace("Invalid Context3D profile rejected: " + invalidProfileCaught);
+var emptyMatchingProfilesCaught = false;
+try {
+    stage3d.requestContext3DMatchingProfiles(new Array());
+} catch (error) {
+    emptyMatchingProfilesCaught = true;
+}
+trace("Empty matching profiles rejected: " + emptyMatchingProfilesCaught);
+var invalidMatchingProfileCaught = false;
+try {
+    stage3d.requestContext3DMatchingProfiles(new Array("baseline", "invalidProfile"));
+} catch (error) {
+    invalidMatchingProfileCaught = true;
+}
+trace("Invalid matching profile entry rejected: " + invalidMatchingProfileCaught);
+
+stage3d.onContext3DCreate = function() {
+    trace("onContext3DCreate fired: " + (this == stage3d && this.context3D != null));
+};
+stage3d.requestContext3DMatchingProfiles(new Array("baselineConstrained", "baseline"));
 _root.onEnterFrame = function() {
     var context3D = Stage.stage3Ds[0].context3D;
     if (context3D != null) {
         trace("Context3D after request: " + typeof(context3D));
+        trace("Context3D identity preserved: " + (Stage.stage3Ds[0].context3D == context3D));
+        context3D.enableErrorChecking = true;
+        trace("Context3D enableErrorChecking: " + Stage.stage3Ds[0].context3D.enableErrorChecking);
+        context3D.enableErrorChecking = false;
         context3D.configureBackBuffer(550, 400, 0);
         trace("Context3D profile: " + context3D.profile);
+        trace("Context3D driverInfo: " + context3D.driverInfo);
+        trace("Max back buffer size: " + context3D.maxBackBufferWidth + "x" + context3D.maxBackBufferHeight);
         trace("Back buffer size: " + context3D.backBufferWidth + "x" + context3D.backBufferHeight);
+        var invalidBackBufferCaught = false;
+        try {
+            context3D.configureBackBuffer(16, 400, 0);
+        } catch (error) {
+            invalidBackBufferCaught = true;
+        }
+        trace("Invalid back buffer size rejected: " + invalidBackBufferCaught);
         context3D.clear(0, 0, 1, 1);
         context3D.setCulling("none");
         context3D.setColorMask(true, true, true, true);
@@ -36,6 +82,39 @@ _root.onEnterFrame = function() {
         ), 0, 3);
         indexBuffer.uploadFromVector(new Array(0, 1, 2), 0, 3);
         trace("Buffer uploads: ok");
+        var invalidVertexBufferCaught = false;
+        try {
+            context3D.createVertexBuffer(3, 65);
+        } catch (error) {
+            invalidVertexBufferCaught = true;
+        }
+        trace("Invalid vertex buffer stride rejected: " + invalidVertexBufferCaught);
+        var invalidIndexBufferCaught = false;
+        try {
+            context3D.createIndexBuffer(0);
+        } catch (error) {
+            invalidIndexBufferCaught = true;
+        }
+        trace("Invalid index buffer size rejected: " + invalidIndexBufferCaught);
+        var shortVertexUploadCaught = false;
+        try {
+            vertexBuffer.uploadFromVector(new Array(1, 2, 3), 0, 1);
+        } catch (error) {
+            shortVertexUploadCaught = true;
+        }
+        trace("Short vertex buffer upload rejected: " + shortVertexUploadCaught);
+        var dynamicVertexBuffer = context3D.createVertexBuffer(3, 9, "dynamicDraw");
+        var dynamicIndexBuffer = context3D.createIndexBuffer(3, "dynamicDraw");
+        dynamicVertexBuffer.dispose();
+        dynamicIndexBuffer.dispose();
+        trace("Dynamic buffer creation and dispose: ok");
+        var invalidBufferUsageCaught = false;
+        try {
+            context3D.createVertexBuffer(3, 9, "invalid");
+        } catch (error) {
+            invalidBufferUsageCaught = true;
+        }
+        trace("Invalid buffer usage rejected: " + invalidBufferUsageCaught);
         // AGAL v1: mov op, va0; mov v0, va2
         var textureVertexShader = new Array(
             160, 1, 0, 0, 0, 161, 0,
@@ -84,11 +163,25 @@ _root.onEnterFrame = function() {
         );
         context3D.setProgramConstantsFromMatrix("vertex", 1, constantMatrix, false);
         trace("Program matrix constants: ok");
+        var invalidMatrixConstantsCaught = false;
+        try {
+            context3D.setProgramConstantsFromMatrix("fragment", 26, constantMatrix, false);
+        } catch (error) {
+            invalidMatrixConstantsCaught = true;
+        }
+        trace("Out-of-range matrix constants rejected: " + invalidMatrixConstantsCaught);
         var texture = context3D.createTexture(2, 2, "bgra", false, 0);
         var textureSource = new flash.display.BitmapData(2, 2, false, 0xFFFF00FF);
         texture.uploadFromBitmapData(textureSource);
         context3D.setTextureAt(0, texture);
         trace("Texture upload and binding: ok");
+        var oversizedTextureUploadCaught = false;
+        try {
+            texture.uploadFromBitmapData(new flash.display.BitmapData(4, 4, false, 0xFFFF00FF));
+        } catch (error) {
+            oversizedTextureUploadCaught = true;
+        }
+        trace("Oversized texture upload rejected: " + oversizedTextureUploadCaught);
         var invalidTextureSamplerCaught = false;
         try {
             context3D.setTextureAt(8, texture);
@@ -103,15 +196,72 @@ _root.onEnterFrame = function() {
             invalidSamplerStateCaught = true;
         }
         trace("Invalid sampler state index rejected: " + invalidSamplerStateCaught);
+        var invalidTextureFormatCaught = false;
+        try {
+            context3D.createTexture(2, 2, "invalid", false, 0);
+        } catch (error) {
+            invalidTextureFormatCaught = true;
+        }
+        trace("Invalid texture format rejected: " + invalidTextureFormatCaught);
+        var invalidProgramTypeCaught = false;
+        try {
+            context3D.setProgramConstantsFromVector("invalid", 0, new Array(1, 1, 1, 1), 1);
+        } catch (error) {
+            invalidProgramTypeCaught = true;
+        }
+        trace("Invalid program type rejected: " + invalidProgramTypeCaught);
+        var invalidMatrixCaught = false;
+        try {
+            context3D.setProgramConstantsFromMatrix("vertex", 0, new Object(), false);
+        } catch (error) {
+            invalidMatrixCaught = true;
+        }
+        trace("Invalid matrix rejected: " + invalidMatrixCaught);
+        var invalidCullingCaught = false;
+        try {
+            context3D.setCulling("invalid");
+        } catch (error) {
+            invalidCullingCaught = true;
+        }
+        trace("Invalid culling mode rejected: " + invalidCullingCaught);
+        var invalidDepthTestCaught = false;
+        try {
+            context3D.setDepthTest(true, "invalid");
+        } catch (error) {
+            invalidDepthTestCaught = true;
+        }
+        trace("Invalid depth compare mode rejected: " + invalidDepthTestCaught);
+        var invalidBlendFactorCaught = false;
+        try {
+            context3D.setBlendFactors("invalid", "zero");
+        } catch (error) {
+            invalidBlendFactorCaught = true;
+        }
+        trace("Invalid blend factor rejected: " + invalidBlendFactorCaught);
+        var invalidStencilActionCaught = false;
+        try {
+            context3D.setStencilActions("invalid");
+        } catch (error) {
+            invalidStencilActionCaught = true;
+        }
+        trace("Invalid stencil face rejected: " + invalidStencilActionCaught);
         var rectangleTexture = context3D.createRectangleTexture(2, 2, "bgra", false);
         rectangleTexture.uploadFromBitmapData(textureSource);
         context3D.setTextureAt(0, rectangleTexture);
         context3D.setTextureAt(0, texture);
         trace("Rectangle texture creation, upload, and binding: ok");
         var cubeTexture = context3D.createCubeTexture(2, "bgra", false, 0);
-        for (var side = 0; side < 6; side++) {
+        for (var side = 0; side < 6;) {
             cubeTexture.uploadFromBitmapData(textureSource, side, 0);
+            side++;
         }
+        var invalidCubeSideCaught = false;
+        try {
+            cubeTexture.uploadFromBitmapData(textureSource, 6, 0);
+        } catch (error) {
+            invalidCubeSideCaught = true;
+        }
+        trace("Invalid cube upload side rejected: " + invalidCubeSideCaught);
         var invalidCubeSurfaceCaught = false;
         try {
             context3D.setRenderToTexture(cubeTexture, false, 0, 6);
@@ -132,11 +282,26 @@ _root.onEnterFrame = function() {
         trace("Sampler state: ok");
         context3D.setSamplerStateAt(0, "clamp", "anisotropic4x", "mipnone");
         trace("Anisotropic sampler state: ok");
+        var invalidSamplerWrapCaught = false;
+        try {
+            context3D.setSamplerStateAt(0, "invalidWrap", "nearest", "mipnone");
+        } catch (error) {
+            invalidSamplerWrapCaught = true;
+        }
+        trace("Invalid sampler wrap rejected: " + invalidSamplerWrapCaught);
+        var invalidSamplerMipCaught = false;
+        try {
+            context3D.setSamplerStateAt(0, "clamp", "nearest", "invalidMip");
+        } catch (error) {
+            invalidSamplerMipCaught = true;
+        }
+        trace("Invalid sampler mipfilter rejected: " + invalidSamplerMipCaught);
         context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
         var cubeProgram = context3D.createProgram();
         var cubeFragmentShader = new Array();
-        for (var shaderByte = 0; shaderByte < fragmentShader.length; shaderByte++) {
+        for (var shaderByte = 0; shaderByte < fragmentShader.length;) {
             cubeFragmentShader[shaderByte] = fragmentShader[shaderByte];
+            shaderByte++;
         }
         // AGAL sampler dimension token: change 2D to cube.
         cubeFragmentShader[28] = 16;
@@ -159,6 +324,37 @@ _root.onEnterFrame = function() {
         context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
         context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Program, vertex binding, and triangle draw: ok");
+        var negativeVertexAttributeCaught = false;
+        try {
+            context3D.setVertexBufferAt(-1, vertexBuffer, 0, "float3");
+        } catch (error) {
+            negativeVertexAttributeCaught = true;
+        }
+        trace("Negative vertex attribute index rejected: " + negativeVertexAttributeCaught);
+        var highVertexAttributeCaught = false;
+        try {
+            context3D.setVertexBufferAt(8, vertexBuffer, 0, "float3");
+        } catch (error) {
+            highVertexAttributeCaught = true;
+        }
+        trace("Out-of-range vertex attribute index rejected: " + highVertexAttributeCaught);
+        var invalidVertexOffsetCaught = false;
+        try {
+            context3D.setVertexBufferAt(0, vertexBuffer, 7, "float3");
+        } catch (error) {
+            invalidVertexOffsetCaught = true;
+        }
+        trace("Out-of-range vertex buffer offset rejected: " + invalidVertexOffsetCaught);
+        var invalidVertexFormatCaught = false;
+        try {
+            context3D.setVertexBufferAt(0, vertexBuffer, 0, "float5");
+        } catch (error) {
+            invalidVertexFormatCaught = true;
+        }
+        trace("Invalid vertex format rejected: " + invalidVertexFormatCaught);
+        context3D.setVertexBufferAt(3, vertexBuffer, 0, "float3");
+        context3D.setVertexBufferAt(3, null);
+        trace("Vertex buffer unbinding: ok");
         context3D.setRenderToBackBuffer();
         context3D.setScissorRectangle(null);
         trace("Scissor reset: ok");
@@ -206,15 +402,42 @@ _root.onEnterFrame = function() {
             invalidProgramSelectionCaught = true;
         }
         trace("Selecting invalid Program3D throws: " + invalidProgramSelectionCaught);
+        var disposedProgram = context3D.createProgram();
+        disposedProgram.upload(colorVertexShader, colorFragmentShader);
+        disposedProgram.dispose();
+        var disposedProgramSelectionCaught = false;
+        try {
+            context3D.setProgram(disposedProgram);
+        } catch (error) {
+            disposedProgramSelectionCaught = true;
+        }
+        trace("Selecting disposed Program3D throws: " + disposedProgramSelectionCaught);
+        var disposableTexture = context3D.createTexture(2, 2, "bgra", false, 0);
+        disposableTexture.dispose();
+        trace("Texture dispose: ok");
         context3D.setProgram(program);
         context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Draw after invalid upload: ok");
+        var outOfRangeDrawCaught = false;
+        try {
+            context3D.drawTriangles(indexBuffer, 0, 2);
+        } catch (error) {
+            outOfRangeDrawCaught = true;
+        }
+        trace("Out-of-range triangle draw rejected: " + outOfRangeDrawCaught);
         var capture = new flash.display.BitmapData(550, 400, false, 0);
         context3D.drawToBitmapData(capture);
         trace("drawToBitmapData captures magenta triangle: " + (capture.getPixel(275, 200) == 0xFF00FF));
         context3D.present();
         trace("Context3D state and frame calls: ok");
-        context3D.dispose();
+        var drawWithoutClearCaught = false;
+        try {
+            context3D.drawTriangles(indexBuffer, 0, 1);
+        } catch (error) {
+            drawWithoutClearCaught = true;
+        }
+        trace("Draw without clear rejected: " + drawWithoutClearCaught);
+        context3D.dispose(false);
         trace("Context3D dispose clears Stage3D context: " + (stage3d.context3D == null));
         _root.onEnterFrame = null;
     }
