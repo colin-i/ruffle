@@ -2,7 +2,6 @@ use crate::avm2::activation::Activation;
 use crate::avm2::bytearray::ByteArrayStorage;
 use crate::avm2::error::{Error, make_error_3675, make_error_3679};
 use crate::avm2::object::{Object, TextureObject};
-use crate::avm2_stub_method;
 use ruffle_render::atf::ATFTexture;
 use ruffle_render::atf::ATFTextureData;
 use ruffle_render::jpegxr;
@@ -15,9 +14,12 @@ pub fn do_compressed_upload<'gc>(
     is_cube: bool,
 ) -> Result<(), Error<'gc>> {
     let bytes = data.as_bytearray().unwrap();
-    let raw_atf = &ByteArrayStorage::bytes(&bytes)[byte_array_offset..];
+    let raw_atf = ByteArrayStorage::bytes(&bytes)
+        .get(byte_array_offset..)
+        .ok_or_else(|| String::from("Invalid ATF byte array offset"))?;
 
-    let atf_texture = ATFTexture::from_bytes(raw_atf).expect("Failed to parse ATF texture");
+    let atf_texture = ATFTexture::from_bytes(raw_atf)
+        .map_err(|error| format!("Failed to parse ATF texture: {error:?}"))?;
 
     if atf_texture.width != texture.handle().width()
         || atf_texture.height != texture.handle().height()
@@ -29,13 +31,56 @@ pub fn do_compressed_upload<'gc>(
         return Err(make_error_3675(activation));
     }
 
-    // Just use the first mip level for now. We ignore the builtin format - the JPEG-XR format
-    // appears to override it
-    let bitmap = match &atf_texture.face_mip_data[0][0] {
+    let face_count = if is_cube { 6 } else { 1 };
+    if atf_texture.face_mip_data.len() != face_count {
+        return Err("ATF texture face count does not match texture type".into());
+    }
+    let mip_level_count = atf_texture.face_mip_data[0].len();
+    let max_mip_level_count = u32::BITS
+        - texture
+            .handle()
+            .width()
+            .max(texture.handle().height())
+            .leading_zeros();
+    if mip_level_count == 0
+        || mip_level_count > max_mip_level_count as usize
+        || atf_texture
+            .face_mip_data
+            .iter()
+            .any(|face| face.len() != mip_level_count)
+    {
+        return Err("ATF texture has an invalid mip level count".into());
+    }
+
+    for (layer, face_mip_data) in atf_texture.face_mip_data.iter().enumerate() {
+        for (mip_level, mip) in face_mip_data.iter().enumerate() {
+            let mip_width = (atf_texture.width >> mip_level).max(1);
+            let mip_height = (atf_texture.height >> mip_level).max(1);
+            let bitmap = decode_atf_mip(&atf_texture, mip, mip_width, mip_height)?;
+            texture.context3d().copy_pixels_to_texture(
+                bitmap,
+                texture.handle(),
+                layer as u32,
+                mip_level as u32,
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn decode_atf_mip<'gc>(
+    atf_texture: &ATFTexture,
+    mip: &ATFTextureData,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, Error<'gc>> {
+    // Ignore the built-in format - JPEG-XR data appears to override it.
+    let bitmap = match mip {
         ATFTextureData::JpegXR(bytes) => {
-            check_size(bytes, atf_texture.width, atf_texture.height);
+            check_size(bytes, width, height)?;
             jpegxr::decode_rgba8(bytes)
-                .expect("Failed to decode JPEG-XR image")
+                .map_err(|error| format!("Failed to decode JPEG-XR image: {error:?}"))?
                 .data
         }
         ATFTextureData::CompressedAlpha {
@@ -50,6 +95,9 @@ pub fn do_compressed_upload<'gc>(
             let mut dxt1_alpha_compressed = dxt1_alpha_compressed.clone();
             let mut dxt5_rgb_compressed = dxt5_rgb_compressed.clone();
 
+            if dxt1_alpha_compressed.len() < 5 || dxt5_rgb_compressed.len() < 5 {
+                return Err("Invalid compressed alpha ATF data".into());
+            }
             let dxt1_uncompressed_length = u64::MAX;
             let dxt5_uncompressed_length = u64::MAX;
 
@@ -58,53 +106,47 @@ pub fn do_compressed_upload<'gc>(
 
             let mut dxt1_alpha = Vec::with_capacity(dxt1_alpha_compressed.len());
             lzma_rs::lzma_decompress(&mut dxt1_alpha_compressed.as_slice(), &mut dxt1_alpha)
-                .expect("Failed to decompress DXT1 alpha");
+                .map_err(|error| format!("Failed to decompress DXT1 alpha: {error}"))?;
 
             let mut dxt5_rgb = Vec::with_capacity(dxt5_rgb_compressed.len());
             lzma_rs::lzma_decompress(&mut dxt5_rgb_compressed.as_slice(), &mut dxt5_rgb)
-                .expect("Failed to decompress DXT5 RGB");
+                .map_err(|error| format!("Failed to decompress DXT5 RGB: {error}"))?;
 
             // 'COMPRESSED_ALPHA' images are encoded in a very strange way. The LZMA-compressed DXT1/DXT5
             // sections just hold the DXT lookup table block. The associated values for each block
             // are stored in JPEG-XR images, which are optionally compressed
-            check_size(
-                orig_jpegxr_alpha,
-                atf_texture.width / 4,
-                atf_texture.height / 2,
-            );
-            assert!(
-                jpegxr::is_gray8(orig_jpegxr_alpha).expect("Failed to parse JPEG-XR image"),
-                "Unexpected JPEG-XR alpha format"
-            );
+            check_size(orig_jpegxr_alpha, width / 4, height / 2)?;
+            if !jpegxr::is_gray8(orig_jpegxr_alpha)
+                .map_err(|error| format!("Failed to parse JPEG-XR alpha image: {error:?}"))?
+            {
+                return Err("Unexpected JPEG-XR alpha format".into());
+            }
             let jpegxr_alpha = jpegxr::decode_rgba8(orig_jpegxr_alpha)
-                .expect("Failed to decode JPEG-XR image")
+                .map_err(|error| format!("Failed to decode JPEG-XR alpha image: {error:?}"))?
                 .data;
 
-            check_size(
-                orig_jpegxr_bgr,
-                atf_texture.width / 4,
-                atf_texture.height / 2,
-            );
+            check_size(orig_jpegxr_bgr, width / 4, height / 2)?;
             let jpegxr_bgr = jpegxr::decode_rgb565(orig_jpegxr_bgr)
-                .expect("Failed to decode JPEG-XR image")
+                .map_err(|error| format!("Failed to decode JPEG-XR BGR image: {error:?}"))?
                 .data;
 
             let mut reconstructed_dxt = vec![];
 
-            assert_eq!(dxt1_alpha.len() / 6, dxt5_rgb.len() / 4, "Bad DXT data");
-            assert_eq!(
-                jpegxr_alpha.len() / 8,
-                jpegxr_bgr.len() / 4,
-                "Bad JPEG-XR data"
-            );
+            if dxt1_alpha.len() % 6 != 0
+                || dxt5_rgb.len() % 4 != 0
+                || jpegxr_alpha.len() % 8 != 0
+                || jpegxr_bgr.len() % 4 != 0
+            {
+                return Err("Invalid compressed alpha ATF data length".into());
+            }
+            if dxt1_alpha.len() / 6 != dxt5_rgb.len() / 4
+                || dxt1_alpha.len() / 6 != jpegxr_alpha.len() / 8
+                || jpegxr_alpha.len() / 8 != jpegxr_bgr.len() / 4
+            {
+                return Err("Compressed alpha ATF data lengths do not match".into());
+            }
 
-            assert_eq!(
-                dxt1_alpha.len() / 6,
-                jpegxr_alpha.len() / 8,
-                "Dxt data doesn't match jpegxr data"
-            );
-
-            let second_half = ((atf_texture.width / 4) * (atf_texture.height / 4)) as usize;
+            let second_half = ((width / 4) * (height / 4)) as usize;
 
             // The two values for each pixels are split across the upper and lower halves of the image.
             // See https://github.com/adobe/dds2atf/blob/cbc479be2e77daa273306161af571f8255aec78d/pvr2atfcore.cpp#L884
@@ -149,12 +191,7 @@ pub fn do_compressed_upload<'gc>(
             // TODO - fallback to other formats if DXT5 data isn't present
             // (or if we're on Android/iOS).
             if dxt5.is_empty() {
-                avm2_stub_method!(
-                    activation,
-                    "flash.display3D.textures.Texture",
-                    "uploadCompressedTextureFromByteArray",
-                    "with empty DXT5 data in CompressedRawAlpha"
-                );
+                return Err("ATF texture contains no DXT5 data".into());
             }
             dxt5.clone()
         }
@@ -163,18 +200,15 @@ pub fn do_compressed_upload<'gc>(
         }
     };
 
-    texture
-        .context3d()
-        .copy_pixels_to_texture(bitmap, texture.handle(), 0);
-
-    Ok(())
+    Ok(bitmap)
 }
 
-/// Asserts that a JPEG-XR image's header dimensions match the ones from the ATF
-/// header. Called before decoding, so a bogus header can't make us decode a
-/// huge image just to reject it afterwards.
-fn check_size(data: &[u8], atf_width: u32, atf_height: u32) {
-    let (width, height) = jpegxr::dimensions(data).expect("Failed to parse JPEG-XR image");
-    assert_eq!(width, atf_width, "Mismatched JPEG-XR width");
-    assert_eq!(height, atf_height, "Mismatched JPEG-XR height");
+/// Validates JPEG-XR dimensions before decoding to reject mismatched images early.
+fn check_size<'gc>(data: &[u8], atf_width: u32, atf_height: u32) -> Result<(), Error<'gc>> {
+    let (width, height) = jpegxr::dimensions(data)
+        .map_err(|error| format!("Failed to parse JPEG-XR image dimensions: {error:?}"))?;
+    if width != atf_width || height != atf_height {
+        return Err("JPEG-XR dimensions do not match ATF header".into());
+    }
+    Ok(())
 }

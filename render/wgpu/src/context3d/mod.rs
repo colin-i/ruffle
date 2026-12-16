@@ -1,7 +1,8 @@
 use naga_agal::AgalError;
 use ruffle_render::backend::{
     Context3D, Context3DBlendFactor, Context3DCommand, Context3DProfile, Context3DTextureFormat,
-    Context3DVertexBufferFormat, IndexBuffer, ProgramType, ShaderModule, VertexBuffer,
+    Context3DVertexBufferFormat, IndexBuffer, ProgramType, ShaderModule,
+    Texture as Context3DTexture, VertexBuffer,
 };
 use ruffle_render::bitmap::BitmapHandle;
 use ruffle_render::error::Error;
@@ -52,6 +53,7 @@ pub struct WgpuContext3D {
     current_texture_size: Option<Extent3d>,
     current_depth_texture_view: Option<wgpu::TextureView>,
     current_texture_resolve_view: Option<wgpu::TextureView>,
+    current_render_texture: Option<Rc<dyn Context3DTexture>>,
 
     back_buffer_sample_count: u32,
     back_buffer_size: Option<Extent3d>,
@@ -150,6 +152,7 @@ impl WgpuContext3D {
             current_texture_size: None,
             current_depth_texture_view: None,
             current_texture_resolve_view: None,
+            current_render_texture: None,
 
             back_buffer_sample_count: 1,
             back_buffer_size: None,
@@ -192,6 +195,7 @@ impl WgpuContext3D {
     // from ActionScript via Context3D.setRenderToBackBuffer(), or automatically
     // when calling Context3D.present()
     fn set_render_to_back_buffer(&mut self) {
+        self.current_render_texture = None;
         self.current_texture_size = self.back_buffer_size;
         self.current_texture_view = self.back_buffer_texture_view.clone();
         self.current_texture_resolve_view = self.back_buffer_resolve_texture_view.clone();
@@ -406,12 +410,51 @@ impl Context3D for WgpuContext3D {
         })
     }
 
-    fn disposed_index_buffer_handle(&self) -> Rc<dyn IndexBuffer> {
-        todo!()
+    fn disposed_index_buffer_handle(&self) -> Box<dyn IndexBuffer> {
+        let buffer = self.descriptors.device.create_buffer(&BufferDescriptor {
+            label: Some("Disposed Context3D index buffer"),
+            size: 4,
+            usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Box::new(IndexBufferWrapper {
+            buffer,
+            data: vec![0; 4],
+        })
     }
 
     fn disposed_vertex_buffer_handle(&self) -> Rc<dyn VertexBuffer> {
-        todo!()
+        let buffer = self.descriptors.device.create_buffer(&BufferDescriptor {
+            label: Some("Disposed Context3D vertex buffer"),
+            size: 16,
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Rc::new(VertexBufferWrapper {
+            buffer,
+            data_32_per_vertex: 4,
+        })
+    }
+
+    fn disposed_texture_handle(&self) -> Rc<dyn Context3DTexture> {
+        let format = TextureFormat::Rgba8Unorm;
+        let texture = self.descriptors.device.create_texture(&TextureDescriptor {
+            label: Some("Disposed Context3D texture"),
+            size: Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format,
+            view_formats: &[format],
+            usage: TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::RENDER_ATTACHMENT,
+        });
+        Rc::new(TextureWrapper { texture })
     }
 
     fn create_texture(
@@ -445,7 +488,7 @@ impl Context3D for WgpuContext3D {
                 height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: u32::BITS - width.max(height).leading_zeros(),
             sample_count: 1,
             dimension: TextureDimension::D2,
             format,
@@ -478,7 +521,7 @@ impl Context3D for WgpuContext3D {
                 height: size,
                 depth_or_array_layers: 6,
             },
-            mip_level_count: 1,
+            mip_level_count: u32::BITS - size.leading_zeros(),
             sample_count: 1,
             dimension: TextureDimension::D2,
             format,
@@ -538,6 +581,7 @@ impl Context3D for WgpuContext3D {
                 wants_best_resolution: _,
                 wants_best_resolution_on_browser_zoom: _,
             } => {
+                self.current_render_texture = None;
                 let format = wgpu::TextureFormat::Rgba8Unorm;
 
                 let mut sample_count = anti_alias;
@@ -806,6 +850,7 @@ impl Context3D for WgpuContext3D {
                 let view_desc = TextureViewDescriptor {
                     base_array_layer: surface_selector,
                     array_layer_count: Some(1),
+                    mip_level_count: Some(1),
                     dimension: Some(wgpu::TextureViewDimension::D2),
                     ..Default::default()
                 };
@@ -857,6 +902,7 @@ impl Context3D for WgpuContext3D {
                 self.current_pipeline
                     .update_has_depth_texture(enable_depth_and_stencil);
                 self.current_pipeline.remove_texture(&texture);
+                self.current_render_texture = Some(texture.clone());
                 self.current_pipeline.update_sample_count(sample_count);
                 self.current_pipeline
                     .update_target_format(texture_wrapper.texture.format());
@@ -968,6 +1014,21 @@ impl Context3D for WgpuContext3D {
                 self.current_pipeline
                     .update_vertex_buffer_at(index as usize);
             }
+            Context3DCommand::DisposeVertexBuffer { buffer } => {
+                let buffer_ptr = Rc::as_ptr(&buffer) as *const ();
+                let mut changed = false;
+                for attribute in &mut self.vertex_attributes {
+                    if attribute.as_ref().is_some_and(|attribute| {
+                        Rc::as_ptr(&attribute.buffer) as *const () == buffer_ptr
+                    }) {
+                        *attribute = None;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.current_pipeline.update_vertex_buffer_at(0);
+                }
+            }
 
             Context3DCommand::SetShaders { module } => {
                 let shaders = module.map(|shader| Rc::<dyn Any>::downcast(shader).unwrap());
@@ -1013,6 +1074,7 @@ impl Context3D for WgpuContext3D {
                 source_height,
                 dest,
                 layer,
+                mip_level,
             } => {
                 let dest = Rc::<dyn Any>::downcast::<TextureWrapper>(dest).unwrap();
 
@@ -1079,7 +1141,7 @@ impl Context3D for WgpuContext3D {
                     },
                     wgpu::TexelCopyTextureInfo {
                         texture: &dest.texture,
-                        mip_level: 0,
+                        mip_level,
                         origin: wgpu::Origin3d {
                             x: 0,
                             y: 0,
@@ -1121,6 +1183,17 @@ impl Context3D for WgpuContext3D {
 
                 self.current_pipeline
                     .update_texture_at(sampler as usize, bound_texture);
+            }
+            Context3DCommand::DisposeTexture { texture } => {
+                self.current_pipeline.remove_texture(&texture);
+                self.bind_group = None;
+                if self
+                    .current_render_texture
+                    .as_ref()
+                    .is_some_and(|render_texture| Rc::ptr_eq(render_texture, &texture))
+                {
+                    self.set_render_to_back_buffer();
+                }
             }
             Context3DCommand::SetColorMask {
                 red,

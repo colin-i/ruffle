@@ -16,7 +16,7 @@ use ruffle_common::utils::HasPrefixField;
 use ruffle_render::backend::{
     BufferUsage, Context3D, Context3DBlendFactor, Context3DCommand, Context3DCompareMode,
     Context3DStencilAction, Context3DTextureFormat, Context3DTriangleFace,
-    Context3DVertexBufferFormat, ProgramType, Texture,
+    Context3DVertexBufferFormat, ProgramType, Texture, VertexBuffer,
 };
 use ruffle_render::commands::CommandHandler;
 use ruffle_render::matrix::Matrix;
@@ -215,6 +215,18 @@ impl<'gc> Context3DObject<'gc> {
         });
     }
 
+    pub fn dispose_vertex_buffer(self, buffer: Rc<dyn VertexBuffer>) {
+        self.with_context_3d(|ctx| {
+            ctx.process_command(Context3DCommand::DisposeVertexBuffer { buffer })
+        });
+    }
+
+    pub fn dispose_texture(self, texture: Rc<dyn Texture>) {
+        self.with_context_3d(|ctx| {
+            ctx.process_command(Context3DCommand::DisposeTexture { texture })
+        });
+    }
+
     pub fn create_program(self, activation: &mut Activation<'_, 'gc>) -> Value<'gc> {
         Value::Object(Program3DObject::from_context(activation, self))
     }
@@ -366,21 +378,24 @@ impl<'gc> Context3DObject<'gc> {
         source: &BitmapRawData<'gc>,
         dest: Rc<dyn Texture>,
         layer: u32,
+        mip_level: u32,
     ) {
+        let mip_width = (dest.width() >> mip_level).max(1);
+        let mip_height = (dest.height() >> mip_level).max(1);
         // Note - Flash appears to allow a source that's larger than the destination.
         // Let's leave in this assertion to see if there any real SWFS relying on this
         // behavior.
         assert!(
-            source.width() <= dest.width(),
-            "Source width {:?} larger than dest width {:?}",
+            source.width() <= mip_width,
+            "Source width {:?} larger than dest mip width {:?}",
             source.width(),
-            dest.width()
+            mip_width
         );
         assert!(
-            source.height() <= dest.height(),
-            "Source height {:?} larger than dest height {:?}",
+            source.height() <= mip_height,
+            "Source height {:?} larger than dest mip height {:?}",
             source.height(),
-            dest.height()
+            mip_height
         );
 
         self.with_context_3d(|ctx| {
@@ -390,19 +405,27 @@ impl<'gc> Context3DObject<'gc> {
                 source_height: source.height(),
                 dest,
                 layer,
+                mip_level,
             })
         });
     }
 
     #[cfg_attr(not(feature = "jpegxr"), allow(unused))]
-    pub(crate) fn copy_pixels_to_texture(self, source: Vec<u8>, dest: Rc<dyn Texture>, layer: u32) {
+    pub(crate) fn copy_pixels_to_texture(
+        self,
+        source: Vec<u8>,
+        dest: Rc<dyn Texture>,
+        layer: u32,
+        mip_level: u32,
+    ) {
         self.with_context_3d(|ctx| {
             ctx.process_command(Context3DCommand::CopyBitmapToTexture {
                 source: &source,
-                source_width: dest.width(),
-                source_height: dest.height(),
+                source_width: (dest.width() >> mip_level).max(1),
+                source_height: (dest.height() >> mip_level).max(1),
                 dest,
                 layer,
+                mip_level,
             })
         });
     }

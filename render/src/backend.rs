@@ -287,13 +287,12 @@ pub trait Context3D: Any {
     // as part of stage rendering
     fn should_render(&self) -> bool;
 
-    // Get a 'disposed' handle - this is what we store in all IndexBuffer3D
-    // objects after dispose() has been called.
-    fn disposed_index_buffer_handle(&self) -> Rc<dyn IndexBuffer>;
+    // Get a disposed handle to replace the resource handle after dispose().
+    fn disposed_index_buffer_handle(&self) -> Box<dyn IndexBuffer>;
 
-    // Get a 'disposed' handle - this is what we store in all VertexBuffer3D
-    // objects after dispose() has been called.
+    // Get a disposed handle to replace the resource handle after dispose().
     fn disposed_vertex_buffer_handle(&self) -> Rc<dyn VertexBuffer>;
+    fn disposed_texture_handle(&self) -> Rc<dyn Texture>;
 
     fn create_index_buffer(&mut self, usage: BufferUsage, num_indices: u32)
     -> Box<dyn IndexBuffer>;
@@ -580,6 +579,12 @@ pub enum Context3DCommand<'a> {
         buffer: Option<(Rc<dyn VertexBuffer>, Context3DVertexBufferFormat)>,
         buffer_offset: u32,
     },
+    DisposeVertexBuffer {
+        buffer: Rc<dyn VertexBuffer>,
+    },
+    DisposeTexture {
+        texture: Rc<dyn Texture>,
+    },
 
     SetShaders {
         module: Option<Rc<dyn ShaderModule>>,
@@ -598,6 +603,7 @@ pub enum Context3DCommand<'a> {
         source_height: u32,
         dest: Rc<dyn Texture>,
         layer: u32,
+        mip_level: u32,
     },
     SetTextureAt {
         sampler: u32,

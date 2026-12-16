@@ -43,7 +43,15 @@ stage3d.onContext3DCreate = function() {
     trace("onContext3DCreate fired: " + (this == stage3d && this.context3D != null));
 };
 stage3d.requestContext3DMatchingProfiles(new Array("baselineConstrained", "baseline"));
+var disposeOnNextFrame = false;
 _root.onEnterFrame = function() {
+    if (disposeOnNextFrame) {
+        Stage.stage3Ds[0].context3D.dispose(false);
+        trace("Context3D dispose clears Stage3D context: " + (stage3d.context3D == null));
+        _root.onEnterFrame = null;
+        return undefined;
+    }
+
     var context3D = Stage.stage3Ds[0].context3D;
     if (context3D != null) {
         trace("Context3D after request: " + typeof(context3D));
@@ -75,13 +83,30 @@ _root.onEnterFrame = function() {
         var program = context3D.createProgram();
         trace("Program3D: " + typeof(program));
         trace("Program3D upload: " + typeof(program.upload));
-        vertexBuffer.uploadFromVector(new Array(
+        var vertexValues = new Array(
             -1, -1, 0, 1, 0, 0, 1, 0, 1,
              1, -1, 0, 0, 1, 0, 1, 1, 1,
              0,  1, 0, 0, 0, 1, 1, 0.5, 0
-        ), 0, 3);
+        );
+        vertexBuffer.uploadFromVector(vertexValues, 0, 3);
         indexBuffer.uploadFromVector(new Array(0, 1, 2), 0, 3);
         trace("Buffer uploads: ok");
+        var vertexBytes = new flash.utils.ByteArray();
+        vertexBytes.endian = "littleEndian";
+        vertexBytes.writeByte(0);
+        for (var vertexValue = 0; vertexValue < vertexValues.length;) {
+            vertexBytes.writeFloat(vertexValues[vertexValue]);
+            vertexValue++;
+        }
+        vertexBuffer.uploadFromByteArray(vertexBytes, 1, 0, 3);
+        var indexBytes = new flash.utils.ByteArray();
+        indexBytes.endian = "littleEndian";
+        indexBytes.writeByte(0);
+        indexBytes.writeShort(0);
+        indexBytes.writeShort(1);
+        indexBytes.writeShort(2);
+        indexBuffer.uploadFromByteArray(indexBytes, 1, 0, 3);
+        trace("ByteArray buffer uploads: ok");
         var invalidVertexBufferCaught = false;
         try {
             context3D.createVertexBuffer(3, 65);
@@ -103,11 +128,49 @@ _root.onEnterFrame = function() {
             shortVertexUploadCaught = true;
         }
         trace("Short vertex buffer upload rejected: " + shortVertexUploadCaught);
+        var shortVertexBytes = new flash.utils.ByteArray();
+        shortVertexBytes.writeFloat(1);
+        var shortByteArrayUploadCaught = false;
+        try {
+            vertexBuffer.uploadFromByteArray(shortVertexBytes, 0, 0, 1);
+        } catch (error) {
+            shortByteArrayUploadCaught = true;
+        }
+        trace("Short ByteArray vertex upload rejected: " + shortByteArrayUploadCaught);
         var dynamicVertexBuffer = context3D.createVertexBuffer(3, 9, "dynamicDraw");
         var dynamicIndexBuffer = context3D.createIndexBuffer(3, "dynamicDraw");
+        context3D.setVertexBufferAt(7, dynamicVertexBuffer, 0, "float1");
         dynamicVertexBuffer.dispose();
         dynamicIndexBuffer.dispose();
         trace("Dynamic buffer creation and dispose: ok");
+        var disposedVertexUploadCaught = false;
+        try {
+            dynamicVertexBuffer.uploadFromByteArray(vertexBytes, 1, 0, 3);
+        } catch (error) {
+            disposedVertexUploadCaught = true;
+        }
+        trace("Upload to disposed VertexBuffer3D rejected: " + disposedVertexUploadCaught);
+        var disposedIndexUploadCaught = false;
+        try {
+            dynamicIndexBuffer.uploadFromByteArray(indexBytes, 1, 0, 3);
+        } catch (error) {
+            disposedIndexUploadCaught = true;
+        }
+        trace("Upload to disposed IndexBuffer3D rejected: " + disposedIndexUploadCaught);
+        var disposedVertexBindingCaught = false;
+        try {
+            context3D.setVertexBufferAt(0, dynamicVertexBuffer, 0, "float3");
+        } catch (error) {
+            disposedVertexBindingCaught = true;
+        }
+        trace("Binding disposed VertexBuffer3D rejected: " + disposedVertexBindingCaught);
+        var disposedIndexDrawCaught = false;
+        try {
+            context3D.drawTriangles(dynamicIndexBuffer, 0, 1);
+        } catch (error) {
+            disposedIndexDrawCaught = true;
+        }
+        trace("Drawing with disposed IndexBuffer3D rejected: " + disposedIndexDrawCaught);
         var invalidBufferUsageCaught = false;
         try {
             context3D.createVertexBuffer(3, 9, "invalid");
@@ -140,6 +203,24 @@ _root.onEnterFrame = function() {
         trace("Program3D shaders uploaded: ok");
         context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 1, 1), 1);
         trace("Program constants: ok");
+        var constantBytes = new flash.utils.ByteArray();
+        constantBytes.endian = "littleEndian";
+        constantBytes.writeByte(0);
+        constantBytes.writeFloat(1);
+        constantBytes.writeFloat(1);
+        constantBytes.writeFloat(1);
+        constantBytes.writeFloat(1);
+        context3D.setProgramConstantsFromByteArray("fragment", 0, 1, constantBytes, 1);
+        trace("ByteArray program constants: ok");
+        var shortConstantBytes = new flash.utils.ByteArray();
+        shortConstantBytes.writeFloat(1);
+        var shortByteArrayConstantsCaught = false;
+        try {
+            context3D.setProgramConstantsFromByteArray("fragment", 0, 1, shortConstantBytes, 0);
+        } catch (error) {
+            shortByteArrayConstantsCaught = true;
+        }
+        trace("Short ByteArray program constants rejected: " + shortByteArrayConstantsCaught);
         var shortConstantsCaught = false;
         try {
             context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 1), 1);
@@ -175,6 +256,103 @@ _root.onEnterFrame = function() {
         texture.uploadFromBitmapData(textureSource);
         context3D.setTextureAt(0, texture);
         trace("Texture upload and binding: ok");
+        var textureBytes = new flash.utils.ByteArray();
+        textureBytes.writeByte(0);
+        for (var texturePixel = 0; texturePixel < 4;) {
+            textureBytes.writeByte(255);
+            textureBytes.writeByte(0);
+            textureBytes.writeByte(255);
+            textureBytes.writeByte(255);
+            texturePixel++;
+        }
+        texture.uploadFromByteArray(textureBytes, 1);
+        trace("ByteArray texture upload: ok");
+        var mipTextureBytes = new flash.utils.ByteArray();
+        mipTextureBytes.writeByte(255);
+        mipTextureBytes.writeByte(0);
+        mipTextureBytes.writeByte(255);
+        mipTextureBytes.writeByte(255);
+        var mipTextureSource = new flash.display.BitmapData(1, 1, false, 0xFFFF00FF);
+        texture.uploadFromByteArray(mipTextureBytes, 0, 1);
+        trace("ByteArray texture mip upload: ok");
+        texture.uploadFromBitmapData(mipTextureSource, 1);
+        trace("BitmapData texture mip upload: ok");
+        var shortTextureBytes = new flash.utils.ByteArray();
+        shortTextureBytes.writeByte(255);
+        var shortTextureUploadCaught = false;
+        try {
+            texture.uploadFromByteArray(shortTextureBytes, 0);
+        } catch (error) {
+            shortTextureUploadCaught = true;
+        }
+        trace("Short ByteArray texture upload rejected: " + shortTextureUploadCaught);
+        var shortMipTextureUploadCaught = false;
+        try {
+            texture.uploadFromByteArray(shortTextureBytes, 0, 1);
+        } catch (error) {
+            shortMipTextureUploadCaught = true;
+        }
+        trace("Short ByteArray mip upload rejected: " + shortMipTextureUploadCaught);
+        var invalidTextureMipCaught = false;
+        try {
+            texture.uploadFromByteArray(mipTextureBytes, 0, 2);
+        } catch (error) {
+            invalidTextureMipCaught = true;
+        }
+        trace("Invalid texture mip level rejected: " + invalidTextureMipCaught);
+        var invalidCompressedTextureUploadCaught = false;
+        try {
+            texture.uploadCompressedTextureFromByteArray(new flash.utils.ByteArray(), 0);
+        } catch (error) {
+            invalidCompressedTextureUploadCaught = true;
+        }
+        trace("Invalid compressed texture upload rejected: " + invalidCompressedTextureUploadCaught);
+        var malformedAtfBytes = new flash.utils.ByteArray();
+        malformedAtfBytes.writeByte(65);
+        malformedAtfBytes.writeByte(84);
+        malformedAtfBytes.writeByte(70);
+        var malformedCompressedTextureUploadCaught = false;
+        try {
+            texture.uploadCompressedTextureFromByteArray(malformedAtfBytes, 0);
+        } catch (error) {
+            malformedCompressedTextureUploadCaught = true;
+        }
+        trace("Malformed compressed texture upload rejected: " + malformedCompressedTextureUploadCaught);
+        // A 1x1 grayscale JPEG-XR image wrapped in an RGB888 ATF record.
+        var validAtfBytes = new flash.utils.ByteArray();
+        validAtfBytes.writeByte(65);
+        validAtfBytes.writeByte(84);
+        validAtfBytes.writeByte(70);
+        validAtfBytes.writeByte(0);
+        validAtfBytes.writeByte(0);
+        validAtfBytes.writeByte(231);
+        validAtfBytes.writeByte(0);
+        validAtfBytes.writeByte(0);
+        validAtfBytes.writeByte(0);
+        validAtfBytes.writeByte(1);
+        validAtfBytes.writeByte(0);
+        validAtfBytes.writeByte(0);
+        validAtfBytes.writeByte(218);
+        var jpegxrHex =
+            "4949bc012000000024c3dd6f034efe4bb1853d77768dc9150000000000000000080001bc" +
+            "0100100000000800000002bc0400010000000000000080bc0400010000000100000081bc" +
+            "0400010000000100000082bc0b00010000000000c04283bc0b00010000000000c042c0bc" +
+            "04000100000086000000c1bc0400010000005400000000000000574d50484f544f001145" +
+            "c07200000000700000cb8b8b8cb8b8b8cb8b8b8000010000000b0026ffff000001016541" +
+            "8f0708403400000102000000000000000000000000000000000000000000000000000103" +
+            "4720";
+        for (var jpegxrOffset = 0; jpegxrOffset < jpegxrHex.length; jpegxrOffset += 2) {
+            validAtfBytes.writeByte(parseInt(jpegxrHex.substr(jpegxrOffset, 2), 16));
+        }
+        var validAtfTexture = context3D.createTexture(1, 1, "bgra", false, 0);
+        var validAtfUploadFailed = false;
+        try {
+            validAtfTexture.uploadCompressedTextureFromByteArray(validAtfBytes, 0);
+        } catch (error) {
+            validAtfUploadFailed = true;
+            trace("Valid compressed ATF upload error: " + error);
+        }
+        trace("Valid compressed ATF upload succeeded: " + !validAtfUploadFailed);
         var oversizedTextureUploadCaught = false;
         try {
             texture.uploadFromBitmapData(new flash.display.BitmapData(4, 4, false, 0xFFFF00FF));
@@ -247,6 +425,8 @@ _root.onEnterFrame = function() {
         trace("Invalid stencil face rejected: " + invalidStencilActionCaught);
         var rectangleTexture = context3D.createRectangleTexture(2, 2, "bgra", false);
         rectangleTexture.uploadFromBitmapData(textureSource);
+        rectangleTexture.uploadFromByteArray(textureBytes, 1);
+        trace("Rectangle texture has no compressed upload method: " + (typeof(rectangleTexture.uploadCompressedTextureFromByteArray) == "undefined"));
         context3D.setTextureAt(0, rectangleTexture);
         context3D.setTextureAt(0, texture);
         trace("Rectangle texture creation, upload, and binding: ok");
@@ -255,6 +435,10 @@ _root.onEnterFrame = function() {
             cubeTexture.uploadFromBitmapData(textureSource, side, 0);
             side++;
         }
+        cubeTexture.uploadFromByteArray(textureBytes, 1, 0, 0);
+        cubeTexture.uploadFromBitmapData(mipTextureSource, 0, 1);
+        cubeTexture.uploadFromByteArray(mipTextureBytes, 0, 0, 1);
+        trace("Cube texture mip uploads: ok");
         var invalidCubeSideCaught = false;
         try {
             cubeTexture.uploadFromBitmapData(textureSource, 6, 0);
@@ -413,8 +597,23 @@ _root.onEnterFrame = function() {
         }
         trace("Selecting disposed Program3D throws: " + disposedProgramSelectionCaught);
         var disposableTexture = context3D.createTexture(2, 2, "bgra", false, 0);
+        context3D.setTextureAt(7, disposableTexture);
         disposableTexture.dispose();
         trace("Texture dispose: ok");
+        var disposedTextureUploadCaught = false;
+        try {
+            disposableTexture.uploadFromByteArray(textureBytes, 1);
+        } catch (error) {
+            disposedTextureUploadCaught = true;
+        }
+        trace("Upload to disposed Texture rejected: " + disposedTextureUploadCaught);
+        var disposedTextureBindingCaught = false;
+        try {
+            context3D.setTextureAt(0, disposableTexture);
+        } catch (error) {
+            disposedTextureBindingCaught = true;
+        }
+        trace("Binding disposed Texture rejected: " + disposedTextureBindingCaught);
         context3D.setProgram(program);
         context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Draw after invalid upload: ok");
@@ -437,8 +636,6 @@ _root.onEnterFrame = function() {
             drawWithoutClearCaught = true;
         }
         trace("Draw without clear rejected: " + drawWithoutClearCaught);
-        context3D.dispose(false);
-        trace("Context3D dispose clears Stage3D context: " + (stage3d.context3D == null));
-        _root.onEnterFrame = null;
+        disposeOnNextFrame = true;
     }
 };

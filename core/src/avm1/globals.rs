@@ -26,6 +26,7 @@ mod bitmap_filter;
 pub(crate) mod blur_filter;
 pub(crate) mod boolean;
 pub(crate) mod button;
+mod byte_array;
 mod camera;
 mod color;
 pub(crate) mod color_matrix_filter;
@@ -522,6 +523,7 @@ pub fn create_globals<'gc>(
     let display = Object::new(context.strings, Some(object.proto));
     let net = Object::new(context.strings, Some(object.proto));
     let text = Object::new(context.strings, Some(object.proto));
+    let utils = Object::new(context.strings, Some(object.proto));
     let automation = Object::new(context.strings, Some(object.proto));
 
     let button = button::create_class(context, object.proto);
@@ -560,6 +562,7 @@ pub fn create_globals<'gc>(
     let gradient_bevel_filter = gradient_filter::create_bevel_class(context, bitmap_filter.proto);
     let gradient_glow_filter = gradient_filter::create_glow_class(context, bitmap_filter.proto);
     let bitmap_data = bitmap_data::create_class(context, object.proto);
+    let byte_array = byte_array::create_class(context, object.proto);
     let file_reference = file_reference::create_class(context, object.proto);
     let file_reference_list = file_reference_list::create_class(context, object.proto);
     let shared_object = shared_object::create_class(context, object.proto);
@@ -691,10 +694,17 @@ pub fn create_globals<'gc>(
         "filters" => value(filters);
         "geom" => value(geom);
         "net" => value(net);
+        "utils" => value(utils);
         "external" => value(external);
         "automation" => value(automation);
     };
     context.define_properties_on(flash, decls);
+
+    // flash.utils
+    let decls = declare_properties! {
+        "ByteArray" => value(byte_array.constr);
+    };
+    context.define_properties_on(utils, decls);
 
     // flash.automation
     let decls = declare_properties! {

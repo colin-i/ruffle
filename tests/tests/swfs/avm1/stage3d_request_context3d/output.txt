@@ -19,18 +19,35 @@ IndexBuffer3D: object
 Program3D: object
 Program3D upload: function
 Buffer uploads: ok
+ByteArray buffer uploads: ok
 Invalid vertex buffer stride rejected: true
 Invalid index buffer size rejected: true
 Short vertex buffer upload rejected: true
+Short ByteArray vertex upload rejected: true
 Dynamic buffer creation and dispose: ok
+Upload to disposed VertexBuffer3D rejected: true
+Upload to disposed IndexBuffer3D rejected: true
+Binding disposed VertexBuffer3D rejected: true
+Drawing with disposed IndexBuffer3D rejected: true
 Invalid buffer usage rejected: true
 Program3D shaders uploaded: ok
 Program constants: ok
+ByteArray program constants: ok
+Short ByteArray program constants rejected: true
 Short program constants rejected: true
 Out-of-range program constants rejected: true
 Program matrix constants: ok
 Out-of-range matrix constants rejected: true
 Texture upload and binding: ok
+ByteArray texture upload: ok
+ByteArray texture mip upload: ok
+BitmapData texture mip upload: ok
+Short ByteArray texture upload rejected: true
+Short ByteArray mip upload rejected: true
+Invalid texture mip level rejected: true
+Invalid compressed texture upload rejected: true
+Malformed compressed texture upload rejected: true
+Valid compressed ATF upload succeeded: true
 Oversized texture upload rejected: true
 Invalid texture sampler rejected: true
 Invalid sampler state index rejected: true
@@ -41,7 +58,9 @@ Invalid culling mode rejected: true
 Invalid depth compare mode rejected: true
 Invalid blend factor rejected: true
 Invalid stencil face rejected: true
+Rectangle texture has no compressed upload method: true
 Rectangle texture creation, upload, and binding: ok
+Cube texture mip uploads: ok
 Invalid cube upload side rejected: true
 Invalid cube surface rejected: true
 Invalid 2D texture surface rejected: true
@@ -68,6 +87,8 @@ Invalid AGAL upload throws: true
 Selecting invalid Program3D throws: true
 Selecting disposed Program3D throws: true
 Texture dispose: ok
+Upload to disposed Texture rejected: true
+Binding disposed Texture rejected: true
 Draw after invalid upload: ok
 Out-of-range triangle draw rejected: true
 drawToBitmapData captures magenta triangle: true

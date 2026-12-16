@@ -100,6 +100,7 @@ pub fn upload_from_bitmap_data<'gc>(
                     texture.handle(),
                     // FIXME - is this right?
                     side,
+                    0,
                 );
             } else {
                 avm2_stub_method!(

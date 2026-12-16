@@ -9,6 +9,8 @@ use crate::avm1::object::NativeObject;
 use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, StaticDeclarations};
 use crate::avm1::{Object, Value};
+use crate::avm2::object::ByteArrayObject;
+use crate::bitmap::bitmap_data::{BitmapData, Color};
 use crate::display_object::StageDisplayState;
 use crate::string::{AvmString, FromWStr, WStr, WString};
 use ruffle_macros::istr;
@@ -62,6 +64,7 @@ const CONTEXT3D_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
     "createCubeTexture" => method(create_cube_texture);
     "setProgram" => method(set_program);
     "setProgramConstantsFromVector" => method(set_program_constants_from_vector);
+    "setProgramConstantsFromByteArray" => method(set_program_constants_from_byte_array);
     "setProgramConstantsFromMatrix" => method(set_program_constants_from_matrix);
     "setVertexBufferAt" => method(set_vertex_buffer_at);
     "drawTriangles" => method(draw_triangles);
@@ -80,11 +83,13 @@ const CONTEXT3D_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
 
 const VERTEX_BUFFER_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
     "uploadFromVector" => method(upload_vertex_buffer_from_vector);
+    "uploadFromByteArray" => method(upload_vertex_buffer_from_byte_array);
     "dispose" => method(dispose_resource);
 };
 
 const INDEX_BUFFER_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
     "uploadFromVector" => method(upload_index_buffer_from_vector);
+    "uploadFromByteArray" => method(upload_index_buffer_from_byte_array);
     "dispose" => method(dispose_resource);
 };
 
@@ -95,6 +100,14 @@ const PROGRAM3D_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
 
 const TEXTURE_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
     "uploadFromBitmapData" => method(upload_texture_from_bitmap_data);
+    "uploadFromByteArray" => method(upload_texture_from_byte_array);
+    "uploadCompressedTextureFromByteArray" => method(upload_compressed_texture_from_byte_array);
+    "dispose" => method(dispose_resource);
+};
+
+const RECTANGLE_TEXTURE_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
+    "uploadFromBitmapData" => method(upload_texture_from_bitmap_data);
+    "uploadFromByteArray" => method(upload_texture_from_byte_array);
     "dispose" => method(dispose_resource);
 };
 
@@ -240,10 +253,16 @@ fn set_stage3d_visible<'gc>(
 const PROFILES_HIGH_TO_LOW: &[(&[u8], Context3DProfile)] = &[
     (b"standardExtended", Context3DProfile::StandardExtended),
     (b"standard", Context3DProfile::Standard),
-    (b"standardConstrained", Context3DProfile::StandardConstrained),
+    (
+        b"standardConstrained",
+        Context3DProfile::StandardConstrained,
+    ),
     (b"baselineExtended", Context3DProfile::BaselineExtended),
     (b"baseline", Context3DProfile::Baseline),
-    (b"baselineConstrained", Context3DProfile::BaselineConstrained),
+    (
+        b"baselineConstrained",
+        Context3DProfile::BaselineConstrained,
+    ),
 ];
 
 fn parse_profile<'gc>(
@@ -306,6 +325,19 @@ fn request_context3d_matching_profiles<'gc>(
 
 fn throw_error<'gc>(activation: &mut Activation<'_, 'gc>, message: &str) -> Error<'gc> {
     Error::ThrownValue(AvmString::new_utf8(activation.gc(), message).into())
+}
+
+fn get_byte_array<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    args: &[Value<'gc>],
+    index: usize,
+) -> Result<ByteArrayObject<'gc>, Error<'gc>> {
+    let object = args.get_object(activation, index)?;
+    if let NativeObject::ByteArray(byte_array) = object.native() {
+        Ok(byte_array)
+    } else {
+        Err(throw_error(activation, "Parameter must be a ByteArray"))
+    }
 }
 
 fn configure_back_buffer<'gc>(
@@ -608,10 +640,31 @@ fn parse_buffer_usage<'gc>(
 
 fn dispose_resource<'gc>(
     _activation: &mut Activation<'_, 'gc>,
-    _this: Object<'gc>,
+    this: Object<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
+    match this.native() {
+        NativeObject::VertexBuffer3D(buffer) => buffer.dispose(),
+        NativeObject::IndexBuffer3D(buffer) => buffer.dispose(),
+        NativeObject::Texture(texture) => texture.dispose(),
+        _ => {}
+    }
     Ok(Value::Undefined)
+}
+
+fn check_resource_not_disposed<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    disposed: bool,
+    resource_name: &str,
+) -> Result<(), Error<'gc>> {
+    if disposed {
+        Err(throw_error(
+            activation,
+            &format!("Cannot use disposed {resource_name}"),
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 fn dispose_program<'gc>(
@@ -711,6 +764,7 @@ fn upload_vertex_buffer_from_vector<'gc>(
     let NativeObject::VertexBuffer3D(buffer) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_resource_not_disposed(activation, buffer.is_disposed(), "VertexBuffer3D")?;
     let data = args.get_object(activation, 0)?;
     let start_vertex = args.get_i32(activation, 1)?;
     let num_vertices = args.get_i32(activation, 2)?;
@@ -744,6 +798,36 @@ fn upload_vertex_buffer_from_vector<'gc>(
     Ok(Value::Undefined)
 }
 
+fn upload_vertex_buffer_from_byte_array<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::VertexBuffer3D(buffer) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    check_resource_not_disposed(activation, buffer.is_disposed(), "VertexBuffer3D")?;
+    let data = get_byte_array(activation, args, 0)?;
+    let byte_offset = args.get_u32(activation, 1)?;
+    let start_vertex = args.get_u32(activation, 2)?;
+    let num_vertices = args.get_u32(activation, 3)?;
+    let byte_count = (num_vertices as usize)
+        .checked_mul(4)
+        .and_then(|count| count.checked_mul(buffer.data32_per_vertex() as usize))
+        .ok_or_else(|| throw_error(activation, "Bad input size."))?;
+    let storage = data.storage();
+    let bytes = storage
+        .read_at(byte_count, byte_offset as usize)
+        .map_err(|_| throw_error(activation, "Bad input size."))?;
+    buffer.context3d().upload_vertex_buffer_data(
+        buffer,
+        bytes,
+        start_vertex as usize,
+        buffer.data32_per_vertex(),
+    );
+    Ok(Value::Undefined)
+}
+
 fn upload_index_buffer_from_vector<'gc>(
     activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
@@ -752,11 +836,15 @@ fn upload_index_buffer_from_vector<'gc>(
     let NativeObject::IndexBuffer3D(buffer) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_resource_not_disposed(activation, buffer.is_disposed(), "IndexBuffer3D")?;
     let data = args.get_object(activation, 0)?;
     let start_offset = args.get_i32(activation, 1)?;
     let count = args.get_i32(activation, 2)?;
     if start_offset < 0 || count < 0 {
-        return Err(throw_error(activation, "Invalid IndexBuffer3D upload range"));
+        return Err(throw_error(
+            activation,
+            "Invalid IndexBuffer3D upload range",
+        ));
     }
     let start_offset = start_offset as usize;
     let count = count as usize;
@@ -776,6 +864,32 @@ fn upload_index_buffer_from_vector<'gc>(
     buffer
         .context3d()
         .upload_index_buffer_data(buffer, data_bytes, start_offset);
+    Ok(Value::Undefined)
+}
+
+fn upload_index_buffer_from_byte_array<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::IndexBuffer3D(buffer) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    check_resource_not_disposed(activation, buffer.is_disposed(), "IndexBuffer3D")?;
+    let data = get_byte_array(activation, args, 0)?;
+    let byte_offset = args.get_u32(activation, 1)?;
+    let start_offset = args.get_u32(activation, 2)?;
+    let count = args.get_u32(activation, 3)?;
+    let byte_count = (count as usize)
+        .checked_mul(2)
+        .ok_or_else(|| throw_error(activation, "Bad input size."))?;
+    let storage = data.storage();
+    let bytes = storage
+        .read_at(byte_count, byte_offset as usize)
+        .map_err(|_| throw_error(activation, "Bad input size."))?;
+    buffer
+        .context3d()
+        .upload_index_buffer_data(buffer, bytes, start_offset as usize);
     Ok(Value::Undefined)
 }
 
@@ -834,6 +948,7 @@ fn parse_optional_context3d_enum<'gc, T: FromWStr>(
 fn wrap_texture_proxy<'gc>(
     activation: &mut Activation<'_, 'gc>,
     texture: crate::avm2::object::TextureObject<'gc>,
+    is_rectangle: bool,
 ) -> Value<'gc> {
     let object_proto = activation.prototypes().object;
     let proxy = Object::new_with_native(
@@ -842,7 +957,11 @@ fn wrap_texture_proxy<'gc>(
         NativeObject::Texture(texture),
     );
     let mut decl_context = DeclContext::from_activation(activation);
-    decl_context.define_properties_on(proxy, TEXTURE_PROXY_DECLS(&decl_context));
+    if is_rectangle {
+        decl_context.define_properties_on(proxy, RECTANGLE_TEXTURE_PROXY_DECLS(&decl_context));
+    } else {
+        decl_context.define_properties_on(proxy, TEXTURE_PROXY_DECLS(&decl_context));
+    }
     proxy.into()
 }
 
@@ -901,7 +1020,7 @@ fn create_texture<'gc>(
             .as_texture()
             .expect("Context3D.createTexture returns a Texture")
     };
-    Ok(wrap_texture_proxy(activation, texture))
+    Ok(wrap_texture_proxy(activation, texture, false))
 }
 
 fn create_rectangle_texture<'gc>(
@@ -948,7 +1067,7 @@ fn create_rectangle_texture<'gc>(
             .as_texture()
             .expect("createRectangleTexture returns Texture")
     };
-    Ok(wrap_texture_proxy(activation, texture))
+    Ok(wrap_texture_proxy(activation, texture, true))
 }
 
 fn create_cube_texture<'gc>(
@@ -1002,7 +1121,7 @@ fn create_cube_texture<'gc>(
             .as_texture()
             .expect("createCubeTexture returns Texture")
     };
-    Ok(wrap_texture_proxy(activation, texture))
+    Ok(wrap_texture_proxy(activation, texture, false))
 }
 
 fn upload_texture_from_bitmap_data<'gc>(
@@ -1013,6 +1132,7 @@ fn upload_texture_from_bitmap_data<'gc>(
     let NativeObject::Texture(texture) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_resource_not_disposed(activation, texture.is_disposed(), "Texture")?;
     let is_cube = texture.is_cube();
     let Some(Value::Object(source)) = args.first().copied() else {
         return Ok(Value::Undefined);
@@ -1026,39 +1146,168 @@ fn upload_texture_from_bitmap_data<'gc>(
         .map(|value| value.coerce_to_u32(activation))
         .transpose()?
         .unwrap_or(0);
-    if mip_level == 0 {
-        let side = if is_cube {
-            let side = args
-                .get_optional(1)
-                .map(|value| value.coerce_to_i32(activation))
-                .transpose()?
-                .unwrap_or(0);
-            if !(0..6).contains(&side) {
-                return Err(throw_error(
-                    activation,
-                    "Invalid Context3D cube texture side",
-                ));
-            }
-            side as u32
-        } else {
-            0
-        };
-        let bitmap_data = source.sync(activation.context.renderer);
-        let borrowed = bitmap_data.borrow();
-        if borrowed.width() > texture.handle().width()
-            || borrowed.height() > texture.handle().height()
-        {
-            drop(borrowed);
+    let side = if is_cube {
+        let side = args
+            .get_optional(1)
+            .map(|value| value.coerce_to_i32(activation))
+            .transpose()?
+            .unwrap_or(0);
+        if !(0..6).contains(&side) {
             return Err(throw_error(
                 activation,
-                "BitmapData dimensions exceed Texture dimensions",
+                "Invalid Context3D cube texture side",
             ));
         }
-        texture
-            .context3d()
-            .copy_bitmapdata_to_texture(&borrowed, texture.handle(), side);
+        side as u32
+    } else {
+        0
+    };
+    let handle = texture.handle();
+    let (mip_width, mip_height) =
+        texture_mip_dimensions(activation, handle.width(), handle.height(), mip_level)?;
+    let bitmap_data = source.sync(activation.context.renderer);
+    let borrowed = bitmap_data.borrow();
+    if borrowed.width() > mip_width || borrowed.height() > mip_height {
+        return Err(throw_error(
+            activation,
+            "BitmapData dimensions exceed Texture mip dimensions",
+        ));
     }
+    texture
+        .context3d()
+        .copy_bitmapdata_to_texture(&borrowed, handle, side, mip_level);
     Ok(Value::Undefined)
+}
+
+fn upload_texture_from_byte_array<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Texture(texture) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    check_resource_not_disposed(activation, texture.is_disposed(), "Texture")?;
+    let data = get_byte_array(activation, args, 0)?;
+    let byte_offset = args.get_u32(activation, 1)?;
+
+    let is_cube = texture.is_cube();
+    let side = if is_cube {
+        let side = args.get_u32(activation, 2)?;
+        if side > 5 {
+            return Err(throw_error(
+                activation,
+                "Invalid Context3D cube texture side",
+            ));
+        }
+        side
+    } else {
+        0
+    };
+    let mip_level_index = if is_cube { 3 } else { 2 };
+    let mip_level = args
+        .get_optional(mip_level_index)
+        .map(|value| value.coerce_to_u32(activation))
+        .transpose()?
+        .unwrap_or(0);
+    if !matches!(texture.original_format(), Context3DTextureFormat::Bgra) {
+        tracing::warn!(
+            "Context3D Texture.uploadFromByteArray with unsupported format: {:?}",
+            texture.original_format()
+        );
+        return Ok(Value::Undefined);
+    }
+
+    let handle = texture.handle();
+    let (width, height) =
+        texture_mip_dimensions(activation, handle.width(), handle.height(), mip_level)?;
+    let pixel_count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| throw_error(activation, "Invalid Context3D texture size"))?;
+    let byte_count = pixel_count
+        .checked_mul(4)
+        .ok_or_else(|| throw_error(activation, "Invalid Context3D texture size"))?;
+    let storage = data.storage();
+    let bytes = storage
+        .read_at(byte_count, byte_offset as usize)
+        .map_err(|_| throw_error(activation, "Bad input size."))?;
+    let colors = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| Color::rgba(chunk[2], chunk[1], chunk[0], chunk[3]))
+        .collect();
+    let bitmap_data =
+        BitmapData::new_with_pixels(activation.context.gc_context, width, height, true, colors);
+    let bitmap_data = bitmap_data.sync(activation.context.renderer);
+    let bitmap_data = bitmap_data.borrow();
+    texture
+        .context3d()
+        .copy_bitmapdata_to_texture(&bitmap_data, handle, side, mip_level);
+    Ok(Value::Undefined)
+}
+
+fn upload_compressed_texture_from_byte_array<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Texture(texture) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    check_resource_not_disposed(activation, texture.is_disposed(), "Texture")?;
+    let data = get_byte_array(activation, args, 0)?;
+    let byte_array_offset = args.get_u32(activation, 1)? as usize;
+
+    let supported_format = if texture.is_cube() {
+        matches!(texture.original_format(), Context3DTextureFormat::Bgra)
+    } else {
+        matches!(
+            texture.original_format(),
+            Context3DTextureFormat::Bgra | Context3DTextureFormat::CompressedAlpha
+        )
+    };
+    if !supported_format {
+        tracing::warn!(
+            "Context3D Texture.uploadCompressedTextureFromByteArray with unsupported format: {:?}",
+            texture.original_format()
+        );
+        return Ok(Value::Undefined);
+    }
+
+    let data: crate::avm2::object::Object<'gc> = data.into();
+    let mut avm2_activation = crate::avm2::Activation::from_nothing(activation.context);
+    crate::avm2::globals::flash::display3D::textures::atf_jpegxr::do_compressed_upload(
+        &mut avm2_activation,
+        texture,
+        data,
+        byte_array_offset,
+        texture.is_cube(),
+    )
+    .map_err(|error| {
+        throw_error(
+            activation,
+            &format!("Compressed texture upload failed: {error:?}"),
+        )
+    })?;
+    Ok(Value::Undefined)
+}
+
+fn texture_mip_dimensions<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    width: u32,
+    height: u32,
+    mip_level: u32,
+) -> Result<(u32, u32), Error<'gc>> {
+    let mip_level_count = u32::BITS - width.max(height).leading_zeros();
+    if mip_level >= mip_level_count {
+        return Err(throw_error(
+            activation,
+            "Invalid Context3D texture mip level",
+        ));
+    }
+
+    Ok(((width >> mip_level).max(1), (height >> mip_level).max(1)))
 }
 
 fn upload_program<'gc>(
@@ -1143,19 +1392,17 @@ fn set_texture_at<'gc>(
     let sampler = checked_sampler_index(activation, sampler)?;
     let texture = match args.get(1).copied() {
         Some(Value::Object(texture)) => match texture.native() {
-            NativeObject::Texture(texture) => Some(texture.handle()),
+            NativeObject::Texture(texture) => {
+                check_resource_not_disposed(activation, texture.is_disposed(), "Texture")?;
+                Some(texture)
+            }
             _ => None,
         },
         _ => None,
     };
-    let is_cube = match args.get(1).copied() {
-        Some(Value::Object(texture)) => match texture.native() {
-            NativeObject::Texture(texture) => texture.is_cube(),
-            _ => false,
-        },
-        _ => false,
-    };
-    context3d.set_texture_at(sampler, texture, is_cube);
+    let handle = texture.map(|texture| texture.handle());
+    let is_cube = texture.is_some_and(|texture| texture.is_cube());
+    context3d.set_texture_at(sampler, handle, is_cube);
     Ok(Value::Undefined)
 }
 
@@ -1207,6 +1454,7 @@ fn set_render_to_texture<'gc>(
     let NativeObject::Texture(texture) = texture.native() else {
         return Ok(Value::Undefined);
     };
+    check_resource_not_disposed(activation, texture.is_disposed(), "Texture")?;
     let enable_depth_and_stencil = args
         .get(1)
         .copied()
@@ -1372,6 +1620,42 @@ fn set_program_constants_from_vector<'gc>(
     Ok(Value::Undefined)
 }
 
+fn set_program_constants_from_byte_array<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Context3D(context3d) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    let program_type: ProgramType = parse_context3d_enum(activation, args.get(0), "programType")?;
+    let first_register = args.get_u32(activation, 1)?;
+    let num_registers = args.get_i32(activation, 2)?;
+    if num_registers < 0 {
+        return Err(throw_error(
+            activation,
+            "Invalid program constant register count",
+        ));
+    }
+    let data = get_byte_array(activation, args, 3)?;
+    let byte_offset = args.get_u32(activation, 4)?;
+
+    let value_count = (num_registers as usize)
+        .checked_mul(4)
+        .ok_or_else(|| throw_error(activation, "Bad input size."))?;
+    check_program_constant_range(activation, &program_type, first_register, value_count)?;
+    let byte_count = value_count
+        .checked_mul(4)
+        .ok_or_else(|| throw_error(activation, "Bad input size."))?;
+    let storage = data.storage();
+    let bytes = storage
+        .read_at(byte_count, byte_offset as usize)
+        .map_err(|_| throw_error(activation, "Bad input size."))?;
+    let raw_data = bytes.as_chunks::<4>().0;
+    context3d.set_program_constants(program_type, first_register, raw_data);
+    Ok(Value::Undefined)
+}
+
 fn set_program_constants_from_matrix<'gc>(
     activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
@@ -1452,7 +1736,14 @@ fn set_vertex_buffer_at<'gc>(
         }
         let buffer = match args.get(1).copied() {
             Some(Value::Object(buffer)) => match buffer.native() {
-                NativeObject::VertexBuffer3D(buffer) => Some(buffer),
+                NativeObject::VertexBuffer3D(buffer) => {
+                    check_resource_not_disposed(
+                        activation,
+                        buffer.is_disposed(),
+                        "VertexBuffer3D",
+                    )?;
+                    Some(buffer)
+                }
                 _ => None,
             },
             _ => None,
@@ -1502,6 +1793,7 @@ fn draw_triangles<'gc>(
         let NativeObject::IndexBuffer3D(index_buffer) = index_buffer.native() else {
             return Ok(Value::Undefined);
         };
+        check_resource_not_disposed(activation, index_buffer.is_disposed(), "IndexBuffer3D")?;
         let first_index = args.get_i32(activation, 1)?;
         let num_triangles = args
             .get_optional(2)
