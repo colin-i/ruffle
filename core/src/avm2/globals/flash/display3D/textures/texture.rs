@@ -64,6 +64,7 @@ pub fn do_copy<'gc>(
         &bitmap_data.sync(activation.context.renderer).borrow(),
         texture.handle(),
         side,
+        0,
     );
     Ok(())
 }
@@ -129,6 +130,7 @@ pub fn upload_from_bitmap_data<'gc>(
                 texture.context3d().copy_bitmapdata_to_texture(
                     &source.sync(activation.context.renderer).borrow(),
                     texture.handle(),
+                    0,
                     0,
                 );
             } else {

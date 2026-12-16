@@ -8,13 +8,15 @@ use crate::avm2::value::Value;
 use crate::avm2_stub_method;
 use crate::bitmap::bitmap_data::BitmapRawData;
 use crate::context::{RenderContext, UpdateContext};
-use gc_arena::{Collect, Gc, GcWeak};
+use gc_arena::barrier::unlock;
+use gc_arena::lock::Lock;
+use gc_arena::{Collect, Gc, GcWeak, Mutation};
 use naga_agal::AgalError;
 use ruffle_common::utils::HasPrefixField;
 use ruffle_render::backend::{
     BufferUsage, Context3D, Context3DBlendFactor, Context3DCommand, Context3DCompareMode,
     Context3DStencilAction, Context3DTextureFormat, Context3DTriangleFace,
-    Context3DVertexBufferFormat, ProgramType, Texture,
+    Context3DVertexBufferFormat, ProgramType, Texture, VertexBuffer,
 };
 use ruffle_render::commands::CommandHandler;
 use ruffle_render::matrix::Matrix;
@@ -48,12 +50,30 @@ impl<'gc> Context3DObject<'gc> {
                 base: ScriptObjectData::new(class),
                 render_context: Cell::new(Some(context3d)),
                 stage3d,
+                avm1_object: Lock::new(None),
+                enable_error_checking: Cell::new(false),
             },
         ))
     }
 
     pub fn stage3d(self) -> Stage3DObject<'gc> {
         self.0.stage3d
+    }
+
+    pub fn avm1_object(self) -> Option<crate::avm1::Object<'gc>> {
+        self.0.avm1_object.get()
+    }
+
+    pub fn set_avm1_object(self, mc: &Mutation<'gc>, object: crate::avm1::Object<'gc>) {
+        unlock!(Gc::write(mc, self.0), Context3DData, avm1_object).set(Some(object));
+    }
+
+    pub fn enable_error_checking(self) -> bool {
+        self.0.enable_error_checking.get()
+    }
+
+    pub fn set_enable_error_checking(self, enable: bool) {
+        self.0.enable_error_checking.set(enable);
     }
 
     pub fn with_context_3d<R>(self, f: impl FnOnce(&mut dyn Context3D) -> R) -> R {
@@ -124,7 +144,7 @@ impl<'gc> Context3DObject<'gc> {
         })?;
 
         Ok(Value::Object(TextureObject::from_handle(
-            activation, self, texture, format, class,
+            activation, self, texture, format, false, class,
         )))
     }
 
@@ -192,6 +212,18 @@ impl<'gc> Context3DObject<'gc> {
                 buffer: buffer.map(|(b, format)| (b.handle(), format)),
                 buffer_offset,
             })
+        });
+    }
+
+    pub fn dispose_vertex_buffer(self, buffer: Rc<dyn VertexBuffer>) {
+        self.with_context_3d(|ctx| {
+            ctx.process_command(Context3DCommand::DisposeVertexBuffer { buffer })
+        });
+    }
+
+    pub fn dispose_texture(self, texture: Rc<dyn Texture>) {
+        self.with_context_3d(|ctx| {
+            ctx.process_command(Context3DCommand::DisposeTexture { texture })
         });
     }
 
@@ -346,21 +378,24 @@ impl<'gc> Context3DObject<'gc> {
         source: &BitmapRawData<'gc>,
         dest: Rc<dyn Texture>,
         layer: u32,
+        mip_level: u32,
     ) {
+        let mip_width = (dest.width() >> mip_level).max(1);
+        let mip_height = (dest.height() >> mip_level).max(1);
         // Note - Flash appears to allow a source that's larger than the destination.
         // Let's leave in this assertion to see if there any real SWFS relying on this
         // behavior.
         assert!(
-            source.width() <= dest.width(),
-            "Source width {:?} larger than dest width {:?}",
+            source.width() <= mip_width,
+            "Source width {:?} larger than dest mip width {:?}",
             source.width(),
-            dest.width()
+            mip_width
         );
         assert!(
-            source.height() <= dest.height(),
-            "Source height {:?} larger than dest height {:?}",
+            source.height() <= mip_height,
+            "Source height {:?} larger than dest mip height {:?}",
             source.height(),
-            dest.height()
+            mip_height
         );
 
         self.with_context_3d(|ctx| {
@@ -370,19 +405,27 @@ impl<'gc> Context3DObject<'gc> {
                 source_height: source.height(),
                 dest,
                 layer,
+                mip_level,
             })
         });
     }
 
     #[cfg_attr(not(feature = "jpegxr"), allow(unused))]
-    pub(crate) fn copy_pixels_to_texture(self, source: Vec<u8>, dest: Rc<dyn Texture>, layer: u32) {
+    pub(crate) fn copy_pixels_to_texture(
+        self,
+        source: Vec<u8>,
+        dest: Rc<dyn Texture>,
+        layer: u32,
+        mip_level: u32,
+    ) {
         self.with_context_3d(|ctx| {
             ctx.process_command(Context3DCommand::CopyBitmapToTexture {
                 source: &source,
-                source_width: dest.width(),
-                source_height: dest.height(),
+                source_width: (dest.width() >> mip_level).max(1),
+                source_height: (dest.height() >> mip_level).max(1),
                 dest,
                 layer,
+                mip_level,
             })
         });
     }
@@ -438,7 +481,7 @@ impl<'gc> Context3DObject<'gc> {
         let class = activation.avm2().classes().cubetexture;
 
         Ok(Value::Object(TextureObject::from_handle(
-            activation, self, texture, format, class,
+            activation, self, texture, format, true, class,
         )))
     }
 
@@ -509,6 +552,10 @@ pub struct Context3DData<'gc> {
     render_context: Cell<Option<Box<dyn Context3D>>>,
 
     stage3d: Stage3DObject<'gc>,
+
+    avm1_object: Lock<Option<crate::avm1::Object<'gc>>>,
+
+    enable_error_checking: Cell<bool>,
 }
 
 impl<'gc> TObject<'gc> for Context3DObject<'gc> {
