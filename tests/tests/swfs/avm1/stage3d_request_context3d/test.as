@@ -4,9 +4,7 @@ trace("Stage3D identity preserved: " + (Stage.stage3Ds[0] == stage3d));
 stage3d.x = 0;
 stage3d.y = 0;
 stage3d.visible = false;
-var stage3dProperties = stage3d.x == 0;
-stage3dProperties = stage3d.y == 0 && stage3dProperties;
-stage3dProperties = !stage3d.visible && stage3dProperties;
+var stage3dProperties = stage3d.x == 0 && stage3d.y == 0 && !stage3d.visible;
 stage3d.visible = true;
 trace("Stage3D properties: " + stage3dProperties);
 var invalidCoordCaught = false;
@@ -107,6 +105,81 @@ _root.onEnterFrame = function() {
         indexBytes.writeShort(2);
         indexBuffer.uploadFromByteArray(indexBytes, 1, 0, 3);
         trace("ByteArray buffer uploads: ok");
+        var byteArrayReadTest = new flash.utils.ByteArray();
+        byteArrayReadTest.endian = "littleEndian";
+        byteArrayReadTest.writeByte(1);
+        byteArrayReadTest.writeByte(255);
+        byteArrayReadTest.writeByte(128);
+        byteArrayReadTest.writeShort(-1234);
+        byteArrayReadTest.writeShort(-11215);
+        byteArrayReadTest.writeInt(-1234567);
+        byteArrayReadTest.writeUnsignedInt(305419896);
+        byteArrayReadTest.writeFloat(1.5);
+        byteArrayReadTest.writeDouble(2.25);
+        byteArrayReadTest.position = 0;
+        var booleanRead = byteArrayReadTest.readBoolean();
+        var signedByteRead = byteArrayReadTest.readByte();
+        var unsignedByteRead = byteArrayReadTest.readUnsignedByte();
+        var signedShortRead = byteArrayReadTest.readShort();
+        var unsignedShortRead = byteArrayReadTest.readUnsignedShort();
+        var signedIntRead = byteArrayReadTest.readInt();
+        var unsignedIntRead = byteArrayReadTest.readUnsignedInt();
+        var floatRead = byteArrayReadTest.readFloat();
+        var doubleRead = byteArrayReadTest.readDouble();
+        trace("ByteArray primitive reads, endian, and position: " +
+            (booleanRead && signedByteRead == -1 && unsignedByteRead == 128 &&
+            signedShortRead == -1234 && unsignedShortRead == 54321 &&
+            signedIntRead == -1234567 && unsignedIntRead == 305419896 &&
+            Math.abs(floatRead - 1.5) < 0.001 && doubleRead == 2.25 &&
+            byteArrayReadTest.position == 27));
+        var bigEndianReadTest = new flash.utils.ByteArray();
+        bigEndianReadTest.writeShort(4660);
+        bigEndianReadTest.position = 0;
+        trace("ByteArray default big endian read: " + (bigEndianReadTest.readUnsignedShort() == 4660));
+        var byteArrayReadSource = new flash.utils.ByteArray();
+        byteArrayReadSource.writeByte(10);
+        byteArrayReadSource.writeByte(20);
+        byteArrayReadSource.writeByte(30);
+        byteArrayReadSource.position = 1;
+        var byteArrayReadDestination = new flash.utils.ByteArray();
+        byteArrayReadDestination.writeByte(99);
+        byteArrayReadSource.readBytes(byteArrayReadDestination, 1, 2);
+        byteArrayReadDestination.position = 0;
+        trace("ByteArray readBytes offset and position: " +
+            (byteArrayReadDestination.readUnsignedByte() == 99 &&
+            byteArrayReadDestination.readUnsignedByte() == 20 &&
+            byteArrayReadDestination.readUnsignedByte() == 30 &&
+            byteArrayReadSource.position == 3));
+        var selfCopyByteArray = new flash.utils.ByteArray();
+        selfCopyByteArray.writeByte(1);
+        selfCopyByteArray.writeByte(2);
+        selfCopyByteArray.writeByte(3);
+        selfCopyByteArray.position = 0;
+        selfCopyByteArray.readBytes(selfCopyByteArray, 1, 2);
+        selfCopyByteArray.position = 0;
+        trace("ByteArray readBytes supports overlapping self-copy: " +
+            (selfCopyByteArray.readUnsignedByte() == 1 &&
+            selfCopyByteArray.readUnsignedByte() == 1 &&
+            selfCopyByteArray.readUnsignedByte() == 2));
+        var remainingBytesSource = new flash.utils.ByteArray();
+        remainingBytesSource.writeByte(40);
+        remainingBytesSource.writeByte(50);
+        remainingBytesSource.position = 1;
+        var remainingBytesDestination = new flash.utils.ByteArray();
+        remainingBytesSource.readBytes(remainingBytesDestination);
+        trace("ByteArray readBytes reads remaining bytes by default: " +
+            (remainingBytesDestination.length == 1 && remainingBytesDestination.readUnsignedByte() == 50));
+        var shortByteArrayRead = new flash.utils.ByteArray();
+        shortByteArrayRead.writeByte(1);
+        shortByteArrayRead.position = 0;
+        var byteArrayReadOutOfRangeCaught = false;
+        try {
+            shortByteArrayRead.readUnsignedInt();
+        } catch (error) {
+            byteArrayReadOutOfRangeCaught = true;
+        }
+        trace("ByteArray out-of-range read rejected: " + byteArrayReadOutOfRangeCaught);
+        trace("ByteArray position preserved after failed read: " + (shortByteArrayRead.position == 0));
         var invalidVertexBufferCaught = false;
         try {
             context3D.createVertexBuffer(3, 65);
@@ -354,6 +427,102 @@ _root.onEnterFrame = function() {
             trace("Valid compressed ATF upload error: " + error);
         }
         trace("Valid compressed ATF upload succeeded: " + !validAtfUploadFailed);
+        var prefixedAtfBytes = new flash.utils.ByteArray();
+        prefixedAtfBytes.writeByte(255);
+        prefixedAtfBytes.writeBytes(validAtfBytes, 0, validAtfBytes.length);
+        var offsetAtfUploadFailed = false;
+        try {
+            validAtfTexture.uploadCompressedTextureFromByteArray(prefixedAtfBytes, 1);
+        } catch (error) {
+            offsetAtfUploadFailed = true;
+            trace("Compressed ATF upload with nonzero offset error: " + error);
+        }
+        trace("Compressed ATF upload with nonzero offset succeeded: " + !offsetAtfUploadFailed);
+        var invalidAtfOffsetCaught = false;
+        try {
+            validAtfTexture.uploadCompressedTextureFromByteArray(prefixedAtfBytes, prefixedAtfBytes.length + 1);
+        } catch (error) {
+            invalidAtfOffsetCaught = true;
+        }
+        trace("Out-of-range compressed ATF offset rejected: " + invalidAtfOffsetCaught);
+        var atfDimensionMismatchCaught = false;
+        try {
+            texture.uploadCompressedTextureFromByteArray(validAtfBytes, 0);
+        } catch (error) {
+            atfDimensionMismatchCaught = true;
+        }
+        trace("Compressed ATF dimension mismatch rejected: " + atfDimensionMismatchCaught);
+        var invalidMipCountAtfBytes = new flash.utils.ByteArray();
+        invalidMipCountAtfBytes.writeByte(65);
+        invalidMipCountAtfBytes.writeByte(84);
+        invalidMipCountAtfBytes.writeByte(70);
+        invalidMipCountAtfBytes.writeByte(0);
+        invalidMipCountAtfBytes.writeByte(1);
+        invalidMipCountAtfBytes.writeByte(196);
+        invalidMipCountAtfBytes.writeByte(0);
+        invalidMipCountAtfBytes.writeByte(0);
+        invalidMipCountAtfBytes.writeByte(0);
+        invalidMipCountAtfBytes.writeByte(2);
+        for (var invalidMipIndex = 0; invalidMipIndex < 2;) {
+            invalidMipCountAtfBytes.writeByte(0);
+            invalidMipCountAtfBytes.writeByte(0);
+            invalidMipCountAtfBytes.writeByte(218);
+            invalidMipCountAtfBytes.writeBytes(validAtfBytes, 13, 218);
+            invalidMipIndex++;
+        }
+        var invalidAtfMipCountCaught = false;
+        try {
+            validAtfTexture.uploadCompressedTextureFromByteArray(invalidMipCountAtfBytes, 0);
+        } catch (error) {
+            invalidAtfMipCountCaught = true;
+        }
+        trace("Invalid compressed ATF mip count rejected: " + invalidAtfMipCountCaught);
+        var jpegxrMipHex =
+            "4949bc012000000024c3dd6f034efe4bb1853d77768dc90d0000000000000000080001bc" +
+            "0100100000000800000002bc0400010000000000000080bc0400010000000200000081bc" +
+            "0400010000000200000082bc0b00010000000000c04283bc0b00010000000000c042c0bc" +
+            "04000100000086000000c1bc0400010000005e00000000000000574d50484f544f001145" +
+            "c071000100017000cb8b8b8cb8b8b8cb8b8b800001000000080024ffff0000010181a191" +
+            "600000010200000000000000000000000000000009394000000000000000000103230896" +
+            "de47a583b6a622466d96ecc4";
+        var validCubeAtfBytes = new flash.utils.ByteArray();
+        validCubeAtfBytes.writeByte(65);
+        validCubeAtfBytes.writeByte(84);
+        validCubeAtfBytes.writeByte(70);
+        validCubeAtfBytes.writeByte(0);
+        validCubeAtfBytes.writeByte(10);
+        validCubeAtfBytes.writeByte(162);
+        validCubeAtfBytes.writeByte(128);
+        validCubeAtfBytes.writeByte(1);
+        validCubeAtfBytes.writeByte(1);
+        validCubeAtfBytes.writeByte(2);
+        var cubeFaceIndex = 0;
+        while (cubeFaceIndex < 6) {
+            validCubeAtfBytes.writeByte(0);
+            validCubeAtfBytes.writeByte(0);
+            validCubeAtfBytes.writeByte(228);
+            for (var mipHexOffset = 0; mipHexOffset < jpegxrMipHex.length;) {
+                validCubeAtfBytes.writeByte(parseInt(jpegxrMipHex.substr(mipHexOffset, 2), 16));
+                mipHexOffset += 2;
+            }
+            validCubeAtfBytes.writeByte(0);
+            validCubeAtfBytes.writeByte(0);
+            validCubeAtfBytes.writeByte(218);
+            for (var baseHexOffset = 0; baseHexOffset < jpegxrHex.length;) {
+                validCubeAtfBytes.writeByte(parseInt(jpegxrHex.substr(baseHexOffset, 2), 16));
+                baseHexOffset += 2;
+            }
+            cubeFaceIndex++;
+        }
+        var validAtfCubeTexture = context3D.createCubeTexture(2, "bgra", false, 0);
+        var validCubeAtfUploadFailed = false;
+        try {
+            validAtfCubeTexture.uploadCompressedTextureFromByteArray(validCubeAtfBytes, 0);
+        } catch (error) {
+            validCubeAtfUploadFailed = true;
+            trace("Valid compressed cube ATF upload error: " + error);
+        }
+        trace("Valid compressed cube ATF upload succeeded: " + !validCubeAtfUploadFailed);
         var oversizedTextureUploadCaught = false;
         try {
             texture.uploadFromBitmapData(new flash.display.BitmapData(4, 4, false, 0xFFFF00FF));
@@ -496,6 +665,121 @@ _root.onEnterFrame = function() {
         context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
         context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Cube texture sampled: ok");
+        var atfCubeFaceHex = new Array(
+            "4949bc012000000024c3dd6f034efe4bb1853d77768dc90d0000000000000000080001bc" +
+                "0100100000000800000002bc0400010000000000000080bc0400010000000100000081bc" +
+                "0400010000000100000082bc0b00010000000000c04283bc0b00010000000000c042c0bc" +
+                "04000100000086000000c1bc0400010000005000000000000000574d50484f544f001145" +
+                "c071000000007000cb8b8b8cb8b8b8cb8b8b800001000000080023ffff0000010181a191" +
+                "98000001020000000000000000000000000000000000000000000000000001034720",
+            "4949bc012000000024c3dd6f034efe4bb1853d77768dc90d0000000000000000080001bc" +
+                "0100100000000800000002bc0400010000000000000080bc0400010000000100000081bc" +
+                "0400010000000100000082bc0b00010000000000c04283bc0b00010000000000c042c0bc" +
+                "04000100000086000000c1bc0400010000005000000000000000574d50484f544f001145" +
+                "c071000000007000cb8b8b8cb8b8b8cb8b8b800001000000080023ffff00000101800640" +
+                "00000001020000000000000000000000000000000000000000000000000001034720",
+            "4949bc012000000024c3dd6f034efe4bb1853d77768dc90d0000000000000000080001bc" +
+                "0100100000000800000002bc0400010000000000000080bc0400010000000100000081bc" +
+                "0400010000000100000082bc0b00010000000000c04283bc0b00010000000000c042c0bc" +
+                "04000100000086000000c1bc0400010000005000000000000000574d50484f544f001145" +
+                "c071000000007000cb8b8b8cb8b8b8cb8b8b800001000000080023ffff0000010181a191" +
+                "90000001020000000000000000000000000000000000000000000000000001034720",
+            "4949bc012000000024c3dd6f034efe4bb1853d77768dc90d0000000000000000080001bc" +
+                "0100100000000800000002bc0400010000000000000080bc0400010000000100000081bc" +
+                "0400010000000100000082bc0b00010000000000c04283bc0b00010000000000c042c0bc" +
+                "04000100000086000000c1bc0400010000005000000000000000574d50484f544f001145" +
+                "c071000000007000cb8b8b8cb8b8b8cb8b8b800001000000080023ffff00000101818181" +
+                "98000001020000000000000000000000000000000000000000000000000001034720",
+            "4949bc012000000024c3dd6f034efe4bb1853d77768dc90d0000000000000000080001bc" +
+                "0100100000000800000002bc0400010000000000000080bc0400010000000100000081bc" +
+                "0400010000000100000082bc0b00010000000000c04283bc0b00010000000000c042c0bc" +
+                "04000100000086000000c1bc0400010000005000000000000000574d50484f544f001145" +
+                "c071000000007000cb8b8b8cb8b8b8cb8b8b800001000000080023ffff00000101800660" +
+                "00000001020000000000000000000000000000000000000000000000000001034720",
+            "4949bc012000000024c3dd6f034efe4bb1853d77768dc90d0000000000000000080001bc" +
+                "0100100000000800000002bc0400010000000000000080bc0400010000000100000081bc" +
+                "0400010000000100000082bc0b00010000000000c04283bc0b00010000000000c042c0bc" +
+                "04000100000086000000c1bc0400010000005000000000000000574d50484f544f001145" +
+                "c071000000007000cb8b8b8cb8b8b8cb8b8b800001000000080023ffff00000101818181" +
+                "90000001020000000000000000000000000000000000000000000000000001034720"
+        );
+        var coloredCubeAtfBytes = new flash.utils.ByteArray();
+        coloredCubeAtfBytes.writeByte(65);
+        coloredCubeAtfBytes.writeByte(84);
+        coloredCubeAtfBytes.writeByte(70);
+        coloredCubeAtfBytes.writeByte(0);
+        coloredCubeAtfBytes.writeByte(5);
+        coloredCubeAtfBytes.writeByte(32);
+        coloredCubeAtfBytes.writeByte(128);
+        coloredCubeAtfBytes.writeByte(0);
+        coloredCubeAtfBytes.writeByte(0);
+        coloredCubeAtfBytes.writeByte(1);
+        var coloredFaceIndex = 0;
+        while (coloredFaceIndex < 6) {
+            var coloredFaceHex = atfCubeFaceHex[coloredFaceIndex];
+            coloredCubeAtfBytes.writeByte(0);
+            coloredCubeAtfBytes.writeByte(0);
+            coloredCubeAtfBytes.writeByte(214);
+            for (var coloredHexOffset = 0; coloredHexOffset < coloredFaceHex.length;) {
+                coloredCubeAtfBytes.writeByte(parseInt(coloredFaceHex.substr(coloredHexOffset, 2), 16));
+                coloredHexOffset += 2;
+            }
+            coloredFaceIndex++;
+        }
+        var coloredAtfCubeTexture = context3D.createCubeTexture(1, "bgra", false, 0);
+        coloredAtfCubeTexture.uploadCompressedTextureFromByteArray(coloredCubeAtfBytes, 0);
+        context3D.setTextureAt(0, coloredAtfCubeTexture);
+        var cubeDirectionBuffer = context3D.createVertexBuffer(3, 6, "dynamicDraw");
+        context3D.setVertexBufferAt(0, cubeDirectionBuffer, 0, "float3");
+        context3D.setVertexBufferAt(2, cubeDirectionBuffer, 3, "float3");
+        var cubeDirections = new Array(
+            1, 0, 0,
+            -1, 0, 0,
+            0, 1, 0,
+            0, -1, 0,
+            0, 0, 1,
+            0, 0, -1
+        );
+        var atfCubeCapture = new flash.display.BitmapData(550, 400, false, 0);
+        var atfCubeFacesSampledCorrectly = true;
+        for (var sampleFace = 0; sampleFace < 6;) {
+            var directionX = cubeDirections[sampleFace * 3];
+            var directionY = cubeDirections[sampleFace * 3 + 1];
+            var directionZ = cubeDirections[sampleFace * 3 + 2];
+            cubeDirectionBuffer.uploadFromVector(new Array(
+                -1, -1, 0, directionX, directionY, directionZ,
+                 1, -1, 0, directionX, directionY, directionZ,
+                 0,  1, 0, directionX, directionY, directionZ
+            ), 0, 3);
+            context3D.clear(0, 0, 0, 1);
+            context3D.drawTriangles(indexBuffer, 0, 1);
+            context3D.drawToBitmapData(atfCubeCapture);
+            var sampledCubeColor = atfCubeCapture.getPixel(275, 200);
+            var sampledRed = Math.floor(sampledCubeColor / 65536);
+            var sampledGreen = Math.floor(sampledCubeColor / 256) % 256;
+            var sampledBlue = sampledCubeColor % 256;
+            var sampledFaceColorIsCorrect = false;
+            if (sampleFace == 0) {
+                sampledFaceColorIsCorrect = sampledRed > 200 && sampledGreen < 64 && sampledBlue < 64;
+            } else if (sampleFace == 1) {
+                sampledFaceColorIsCorrect = sampledGreen > 200 && sampledRed < 64 && sampledBlue < 64;
+            } else if (sampleFace == 2) {
+                sampledFaceColorIsCorrect = sampledBlue > 200 && sampledRed < 64 && sampledGreen < 64;
+            } else if (sampleFace == 3) {
+                sampledFaceColorIsCorrect = sampledRed > 200 && sampledGreen > 200 && sampledBlue < 64;
+            } else if (sampleFace == 4) {
+                sampledFaceColorIsCorrect = sampledRed > 200 && sampledBlue > 200 && sampledGreen < 64;
+            } else {
+                sampledFaceColorIsCorrect = sampledGreen > 200 && sampledBlue > 200 && sampledRed < 64;
+            }
+            if (!sampledFaceColorIsCorrect) {
+                atfCubeFacesSampledCorrectly = false;
+                trace("ATF cubemap face " + sampleFace + " sampled unexpected color: " + sampledCubeColor);
+            }
+            sampleFace++;
+        }
+        trace("ATF cubemap samples all six face colors: " + atfCubeFacesSampledCorrectly);
+        context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
         context3D.setTextureAt(0, texture);
         context3D.setProgram(program);
         var renderTexture = context3D.createTexture(100, 100, "bgra", true, 0);

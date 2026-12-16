@@ -20,6 +20,13 @@ Program3D: object
 Program3D upload: function
 Buffer uploads: ok
 ByteArray buffer uploads: ok
+ByteArray primitive reads, endian, and position: true
+ByteArray default big endian read: true
+ByteArray readBytes offset and position: true
+ByteArray readBytes supports overlapping self-copy: true
+ByteArray readBytes reads remaining bytes by default: true
+ByteArray out-of-range read rejected: true
+ByteArray position preserved after failed read: true
 Invalid vertex buffer stride rejected: true
 Invalid index buffer size rejected: true
 Short vertex buffer upload rejected: true
@@ -48,6 +55,11 @@ Invalid texture mip level rejected: true
 Invalid compressed texture upload rejected: true
 Malformed compressed texture upload rejected: true
 Valid compressed ATF upload succeeded: true
+Compressed ATF upload with nonzero offset succeeded: true
+Out-of-range compressed ATF offset rejected: true
+Compressed ATF dimension mismatch rejected: true
+Invalid compressed ATF mip count rejected: true
+Valid compressed cube ATF upload succeeded: true
 Oversized texture upload rejected: true
 Invalid texture sampler rejected: true
 Invalid sampler state index rejected: true
@@ -70,6 +82,7 @@ Anisotropic sampler state: ok
 Invalid sampler wrap rejected: true
 Invalid sampler mipfilter rejected: true
 Cube texture sampled: ok
+ATF cubemap samples all six face colors: true
 Scissor rectangle: ok
 Render target: ok
 Program, vertex binding, and triangle draw: ok

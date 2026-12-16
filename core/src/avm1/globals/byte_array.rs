@@ -12,6 +12,16 @@ const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
     "length" => property(length, set_length);
     "position" => property(position, set_position);
     "endian" => property(endian, set_endian);
+    "readBytes" => method(read_bytes);
+    "readBoolean" => method(read_boolean);
+    "readByte" => method(read_byte);
+    "readUnsignedByte" => method(read_unsigned_byte);
+    "readShort" => method(read_short);
+    "readUnsignedShort" => method(read_unsigned_short);
+    "readInt" => method(read_int);
+    "readUnsignedInt" => method(read_unsigned_int);
+    "readFloat" => method(read_float);
+    "readDouble" => method(read_double);
     "writeBytes" => method(write_bytes);
     "writeByte" => method(write_byte);
     "writeShort" => method(write_short);
@@ -67,6 +77,15 @@ fn write<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     result.map_err(|_| throw_error(activation, "ByteArray write out of range"))?;
     Ok(Value::Undefined)
+}
+
+fn read<'gc, T: Into<Value<'gc>>>(
+    activation: &mut Activation<'_, 'gc>,
+    result: Result<T, ByteArrayError>,
+) -> Result<Value<'gc>, Error<'gc>> {
+    result
+        .map(Into::into)
+        .map_err(|_| throw_error(activation, "ByteArray read out of range"))
 }
 
 fn length<'gc>(
@@ -146,6 +165,140 @@ fn set_endian<'gc>(
         byte_array.storage_mut().set_endian(endian);
     }
     Ok(Value::Undefined)
+}
+
+fn read_bytes<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(source) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    let destination_object = args.get_object(activation, 0)?;
+    let Some(destination) = byte_array(destination_object) else {
+        return Err(throw_error(activation, "Parameter must be a ByteArray"));
+    };
+    let offset = args.get_i32(activation, 1)?;
+    let length = args.get_i32(activation, 2)?;
+    if offset < 0 || length < 0 {
+        return Err(throw_error(activation, "Invalid ByteArray range"));
+    }
+
+    let amount = if length == 0 {
+        source.storage().bytes_available()
+    } else {
+        length as usize
+    };
+    let bytes = source
+        .storage()
+        .read_bytes(amount)
+        .map_err(|_| throw_error(activation, "ByteArray read out of range"))?
+        .to_vec();
+    destination
+        .storage_mut()
+        .write_at(&bytes, offset as usize)
+        .map_err(|_| throw_error(activation, "ByteArray write out of range"))?;
+    Ok(Value::Undefined)
+}
+
+fn read_boolean<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(byte_array) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    read(activation, byte_array.storage().read_boolean())
+}
+
+fn read_byte<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(byte_array) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    read(activation, byte_array.storage().read_byte())
+}
+
+fn read_unsigned_byte<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(byte_array) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    read(activation, byte_array.storage().read_unsigned_byte())
+}
+
+fn read_short<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(byte_array) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    read(activation, byte_array.storage().read_short())
+}
+
+fn read_unsigned_short<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(byte_array) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    read(activation, byte_array.storage().read_unsigned_short())
+}
+
+fn read_int<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(byte_array) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    read(activation, byte_array.storage().read_int())
+}
+
+fn read_unsigned_int<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(byte_array) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    read(activation, byte_array.storage().read_unsigned_int())
+}
+
+fn read_float<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(byte_array) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    read(activation, byte_array.storage().read_float())
+}
+
+fn read_double<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(byte_array) = byte_array(this) else {
+        return Ok(Value::Undefined);
+    };
+    read(activation, byte_array.storage().read_double())
 }
 
 fn write_bytes<'gc>(
