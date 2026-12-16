@@ -341,8 +341,9 @@ _root.onEnterFrame = function() {
             "c07200000000700000cb8b8b8cb8b8b8cb8b8b8000010000000b0026ffff000001016541" +
             "8f0708403400000102000000000000000000000000000000000000000000000000000103" +
             "4720";
-        for (var jpegxrOffset = 0; jpegxrOffset < jpegxrHex.length; jpegxrOffset += 2) {
+        for (var jpegxrOffset = 0; jpegxrOffset < jpegxrHex.length;) {
             validAtfBytes.writeByte(parseInt(jpegxrHex.substr(jpegxrOffset, 2), 16));
+            jpegxrOffset += 2;
         }
         var validAtfTexture = context3D.createTexture(1, 1, "bgra", false, 0);
         var validAtfUploadFailed = false;
