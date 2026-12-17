@@ -9,10 +9,12 @@ use crate::avm1::object::NativeObject;
 use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, StaticDeclarations};
 use crate::avm1::{Object, Value};
+use crate::avm2::bytearray::ByteArrayStorage;
 use crate::avm2::object::ByteArrayObject;
 use crate::bitmap::bitmap_data::{BitmapData, Color};
 use crate::display_object::StageDisplayState;
 use crate::string::{AvmString, FromWStr, WStr, WString};
+use crate::timer::TimerCallback;
 use ruffle_macros::istr;
 use ruffle_render::backend::{
     BufferUsage, Context3DBlendFactor, Context3DCompareMode, Context3DProfile,
@@ -102,6 +104,9 @@ const TEXTURE_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
     "uploadFromBitmapData" => method(upload_texture_from_bitmap_data);
     "uploadFromByteArray" => method(upload_texture_from_byte_array);
     "uploadCompressedTextureFromByteArray" => method(upload_compressed_texture_from_byte_array);
+    "addEventListener" => method(texture_add_event_listener);
+    "removeEventListener" => method(texture_remove_event_listener);
+    "_completeAsyncCompressedTextureUpload" => method(complete_async_compressed_texture_upload; DONT_ENUM);
     "dispose" => method(dispose_resource);
 };
 
@@ -348,6 +353,7 @@ fn configure_back_buffer<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
 
     let width = args.get_i32(activation, 0)?;
     let height = args.get_i32(activation, 1)?;
@@ -387,6 +393,7 @@ fn clear_context3d<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
 
     let red = optional_f64(activation, args, 0, 0.0)?;
     let green = optional_f64(activation, args, 1, 0.0)?;
@@ -421,11 +428,12 @@ fn optional_f64<'gc>(
 }
 
 fn present_context3d<'gc>(
-    _activation: &mut Activation<'_, 'gc>,
+    activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        check_context3d_not_disposed(activation, context3d)?;
         context3d.present();
     }
     Ok(Value::Undefined)
@@ -437,11 +445,15 @@ fn dispose_context3d<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        if context3d.is_disposed() {
+            return Ok(Value::Undefined);
+        }
         let recreate = args
             .get_optional(0)
             .map_or(true, |value| value.as_bool(activation.swf_version()));
+        let profile = context3d.with_context_3d(|ctx| ctx.profile());
+        context3d.dispose();
         if recreate {
-            let profile = context3d.with_context_3d(|ctx| ctx.profile());
             context3d
                 .stage3d()
                 .set_requesting_context3d(activation.gc(), profile);
@@ -520,6 +532,7 @@ fn context3d_profile<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let profile = context3d.with_context_3d(|ctx| ctx.profile());
     let profile = match profile {
         Context3DProfile::Baseline => "baseline",
@@ -533,13 +546,14 @@ fn context3d_profile<'gc>(
 }
 
 fn back_buffer_width<'gc>(
-    _activation: &mut Activation<'_, 'gc>,
+    activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let (width, _) = context3d
         .with_context_3d(|ctx| ctx.back_buffer_size())
         .unwrap_or_default();
@@ -547,13 +561,14 @@ fn back_buffer_width<'gc>(
 }
 
 fn back_buffer_height<'gc>(
-    _activation: &mut Activation<'_, 'gc>,
+    activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let (_, height) = context3d
         .with_context_3d(|ctx| ctx.back_buffer_size())
         .unwrap_or_default();
@@ -568,6 +583,7 @@ fn draw_to_bitmap_data<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let Some(Value::Object(destination)) = args.first().copied() else {
         return Ok(Value::Undefined);
     };
@@ -667,13 +683,20 @@ fn check_resource_not_disposed<'gc>(
     }
 }
 
+fn check_context3d_not_disposed<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    context3d: crate::avm2::object::Context3DObject<'gc>,
+) -> Result<(), Error<'gc>> {
+    check_resource_not_disposed(activation, context3d.is_disposed(), "Context3D")
+}
+
 fn dispose_program<'gc>(
     _activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Program3D(program) = this.native() {
-        *program.shader_module_handle().borrow_mut() = None;
+        program.dispose();
     }
     Ok(Value::Undefined)
 }
@@ -686,6 +709,7 @@ fn create_index_buffer<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let num_indices = args.get_i32(activation, 0)?;
     if num_indices <= 0 {
         return Err(throw_error(
@@ -722,6 +746,7 @@ fn create_vertex_buffer<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let num_vertices = args.get_i32(activation, 0)?;
     let data32_per_vertex = args.get_i32(activation, 1)?;
     if num_vertices <= 0 || !(1..=64).contains(&data32_per_vertex) {
@@ -901,6 +926,7 @@ fn create_program<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let program = {
         let mut avm2_activation = crate::avm2::Activation::from_nothing(activation.context);
         context3d
@@ -956,6 +982,14 @@ fn wrap_texture_proxy<'gc>(
         Some(object_proto),
         NativeObject::Texture(texture),
     );
+    let listeners = Object::new(activation.strings(), Some(object_proto));
+    let listeners_key = AvmString::new_utf8(activation.gc(), "_eventListeners");
+    proxy.define_value(
+        activation.gc(),
+        listeners_key,
+        listeners.into(),
+        crate::avm1::property::Attribute::DONT_ENUM,
+    );
     let mut decl_context = DeclContext::from_activation(activation);
     if is_rectangle {
         decl_context.define_properties_on(proxy, RECTANGLE_TEXTURE_PROXY_DECLS(&decl_context));
@@ -973,6 +1007,7 @@ fn create_texture<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let width = args.get_i32(activation, 0)?;
     let height = args.get_i32(activation, 1)?;
     if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
@@ -1031,6 +1066,7 @@ fn create_rectangle_texture<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let width = args.get_i32(activation, 0)?;
     let height = args.get_i32(activation, 1)?;
     if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
@@ -1078,6 +1114,7 @@ fn create_cube_texture<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let size = args.get_i32(activation, 0)?;
     if !(1..=16384).contains(&size) {
         return Err(throw_error(activation, "Invalid Context3D texture size"));
@@ -1257,8 +1294,66 @@ fn upload_compressed_texture_from_byte_array<'gc>(
     };
     check_resource_not_disposed(activation, texture.is_disposed(), "Texture")?;
     let data = get_byte_array(activation, args, 0)?;
-    let byte_array_offset = args.get_u32(activation, 1)? as usize;
+    let byte_array_offset = args.get_u32(activation, 1)?;
+    let async_upload = args
+        .get(2)
+        .copied()
+        .unwrap_or(Value::Undefined)
+        .as_bool(activation.swf_version());
 
+    if async_upload {
+        let copied_bytes = data.storage().bytes().to_vec();
+        let storage = ByteArrayStorage::from_vec(activation.context, copied_bytes);
+        let copied_data = ByteArrayObject::from_storage(activation.context, storage);
+        let object_proto = activation.prototypes().object;
+        let copied_data_proxy = Object::new_with_native(
+            activation.strings(),
+            Some(object_proto),
+            NativeObject::ByteArray(copied_data),
+        );
+        let callback_method =
+            AvmString::new_utf8(activation.gc(), "_completeAsyncCompressedTextureUpload");
+        let callback = TimerCallback::Avm1Method {
+            this,
+            method_name: callback_method,
+            params: vec![byte_array_offset.into(), copied_data_proxy.into()],
+        };
+        let gc_context = activation.gc();
+        activation
+            .context
+            .timers
+            .add_timer_with_id(gc_context, callback, 0, true);
+        return Ok(Value::Undefined);
+    }
+
+    upload_compressed_texture_data(activation, texture, data, byte_array_offset as usize)?;
+    Ok(Value::Undefined)
+}
+
+fn complete_async_compressed_texture_upload<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let NativeObject::Texture(texture) = this.native() else {
+        return Ok(Value::Undefined);
+    };
+    check_resource_not_disposed(activation, texture.is_disposed(), "Texture")?;
+    let byte_array_offset = args.get_u32(activation, 0)? as usize;
+    let data = get_byte_array(activation, args, 1)?;
+    if upload_compressed_texture_data(activation, texture, data, byte_array_offset)? {
+        let event_type = AvmString::new_utf8(activation.gc(), "textureReady");
+        dispatch_texture_event(activation, this, event_type)?;
+    }
+    Ok(Value::Undefined)
+}
+
+fn upload_compressed_texture_data<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    texture: crate::avm2::object::TextureObject<'gc>,
+    data: ByteArrayObject<'gc>,
+    byte_array_offset: usize,
+) -> Result<bool, Error<'gc>> {
     let supported_format = if texture.is_cube() {
         matches!(texture.original_format(), Context3DTextureFormat::Bgra)
     } else {
@@ -1272,7 +1367,7 @@ fn upload_compressed_texture_from_byte_array<'gc>(
             "Context3D Texture.uploadCompressedTextureFromByteArray with unsupported format: {:?}",
             texture.original_format()
         );
-        return Ok(Value::Undefined);
+        return Ok(false);
     }
 
     let data: crate::avm2::object::Object<'gc> = data.into();
@@ -1290,7 +1385,134 @@ fn upload_compressed_texture_from_byte_array<'gc>(
             &format!("Compressed texture upload failed: {error:?}"),
         )
     })?;
+    Ok(true)
+}
+
+fn texture_add_event_listener<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let event_type = args
+        .get(0)
+        .unwrap_or(&Value::Undefined)
+        .coerce_to_string(activation)?;
+    let listener = args
+        .get(1)
+        .and_then(|value| value.as_object_ignoring_clip())
+        .filter(|listener| listener.as_function().is_some())
+        .ok_or_else(|| throw_error(activation, "Event listener must be a function"))?;
+    let registry_key = AvmString::new_utf8(activation.gc(), "_eventListeners");
+    let Value::Object(registry) = this.get(registry_key, activation)? else {
+        return Ok(Value::Undefined);
+    };
+    let listeners = match registry.get(event_type, activation)? {
+        Value::Object(listeners) => listeners,
+        _ => {
+            let listeners = ArrayBuilder::empty(activation);
+            registry.set(event_type, listeners, activation)?;
+            match registry.get(event_type, activation)? {
+                Value::Object(listeners) => listeners,
+                _ => return Ok(Value::Undefined),
+            }
+        }
+    };
+
+    let listener_value = Value::Object(listener);
+    let length = listeners.length(activation)?.max(0);
+    for index in 0..length {
+        if let Value::Object(existing) = listeners.get_element(activation, index)
+            && existing.as_ptr() == listener.as_ptr()
+        {
+            return Ok(Value::Undefined);
+        }
+    }
+    listeners.set_element(activation, length, listener_value)?;
     Ok(Value::Undefined)
+}
+
+fn texture_remove_event_listener<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let event_type = args
+        .get(0)
+        .unwrap_or(&Value::Undefined)
+        .coerce_to_string(activation)?;
+    let Some(listener) = args
+        .get(1)
+        .and_then(|value| value.as_object_ignoring_clip())
+    else {
+        return Ok(Value::Undefined);
+    };
+    let registry_key = AvmString::new_utf8(activation.gc(), "_eventListeners");
+    let Value::Object(registry) = this.get(registry_key, activation)? else {
+        return Ok(Value::Undefined);
+    };
+    let Value::Object(listeners) = registry.get(event_type, activation)? else {
+        return Ok(Value::Undefined);
+    };
+
+    let length = listeners.length(activation)?.max(0);
+    for index in 0..length {
+        if let Value::Object(existing) = listeners.get_element(activation, index)
+            && existing.as_ptr() == listener.as_ptr()
+        {
+            listeners.set_element(activation, index, Value::Null)?;
+            break;
+        }
+    }
+    Ok(Value::Undefined)
+}
+
+fn dispatch_texture_event<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    event_type: AvmString<'gc>,
+) -> Result<(), Error<'gc>> {
+    let registry_key = AvmString::new_utf8(activation.gc(), "_eventListeners");
+    let Value::Object(registry) = this.get(registry_key, activation)? else {
+        return Ok(());
+    };
+    let Value::Object(listeners) = registry.get(event_type, activation)? else {
+        return Ok(());
+    };
+
+    let mut callbacks = Vec::new();
+    let length = listeners.length(activation)?.max(0);
+    for index in 0..length {
+        if let Value::Object(listener) = listeners.get_element(activation, index)
+            && listener.as_function().is_some()
+        {
+            callbacks.push(listener);
+        }
+    }
+
+    let object_proto = activation.prototypes().object;
+    let event = Object::new(activation.strings(), Some(object_proto));
+    let type_key = AvmString::new_utf8(activation.gc(), "type");
+    event.set(type_key, event_type, activation)?;
+    let target_key = AvmString::new_utf8(activation.gc(), "target");
+    event.set(target_key, this, activation)?;
+    let current_target_key = AvmString::new_utf8(activation.gc(), "currentTarget");
+    event.set(current_target_key, this, activation)?;
+    let bubbles_key = AvmString::new_utf8(activation.gc(), "bubbles");
+    event.set(bubbles_key, false, activation)?;
+    let cancelable_key = AvmString::new_utf8(activation.gc(), "cancelable");
+    event.set(cancelable_key, false, activation)?;
+    let event_phase_key = AvmString::new_utf8(activation.gc(), "eventPhase");
+    event.set(event_phase_key, 2, activation)?;
+
+    for callback in callbacks {
+        callback.call(
+            "[Texture Event Listener]",
+            activation,
+            Value::Object(callback),
+            &[event.into()],
+        )?;
+    }
+    Ok(())
 }
 
 fn texture_mip_dimensions<'gc>(
@@ -1318,10 +1540,11 @@ fn upload_program<'gc>(
     let NativeObject::Program3D(program) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_resource_not_disposed(activation, program.is_disposed(), "Program3D")?;
     let vertex_data = args.get_object(activation, 0)?;
     let fragment_data = args.get_object(activation, 1)?;
-    let vertex_shader = array_to_bytes(activation, vertex_data)?;
-    let fragment_shader = array_to_bytes(activation, fragment_data)?;
+    let vertex_shader = program_data_to_bytes(activation, vertex_data)?;
+    let fragment_shader = program_data_to_bytes(activation, fragment_data)?;
     if let Err(error) = program
         .context3d()
         .upload_shaders(program, vertex_shader, fragment_shader)
@@ -1333,6 +1556,17 @@ fn upload_program<'gc>(
         return Err(Error::ThrownValue(error.into()));
     }
     Ok(Value::Undefined)
+}
+
+fn program_data_to_bytes<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    data: Object<'gc>,
+) -> Result<Vec<u8>, Error<'gc>> {
+    if let NativeObject::ByteArray(byte_array) = data.native() {
+        return Ok(byte_array.storage().bytes().to_vec());
+    }
+
+    array_to_bytes(activation, data)
 }
 
 fn array_to_bytes<'gc>(
@@ -1357,19 +1591,20 @@ fn set_program<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        check_context3d_not_disposed(activation, context3d)?;
         let program = match args.first().copied() {
             Some(Value::Object(program)) => match program.native() {
-                NativeObject::Program3D(program)
-                    if program.shader_module_handle().borrow().is_some() =>
-                {
-                    Some(program)
-                }
-                NativeObject::Program3D(_) => {
-                    let error = AvmString::new_utf8(
-                        activation.gc(),
-                        "Program3D has no successfully uploaded shaders",
-                    );
-                    return Err(Error::ThrownValue(error.into()));
+                NativeObject::Program3D(program) => {
+                    check_resource_not_disposed(activation, program.is_disposed(), "Program3D")?;
+                    if program.shader_module_handle().borrow().is_some() {
+                        Some(program)
+                    } else {
+                        let error = AvmString::new_utf8(
+                            activation.gc(),
+                            "Program3D has no successfully uploaded shaders",
+                        );
+                        return Err(Error::ThrownValue(error.into()));
+                    }
                 }
                 _ => None,
             },
@@ -1388,6 +1623,7 @@ fn set_texture_at<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let sampler = args.get_i32(activation, 0)?;
     let sampler = checked_sampler_index(activation, sampler)?;
     let texture = match args.get(1).copied() {
@@ -1414,6 +1650,7 @@ fn set_sampler_state_at<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let sampler = args.get_i32(activation, 0)?;
     let sampler = checked_sampler_index(activation, sampler)?;
     let wrap: Context3DWrapMode = parse_context3d_enum(activation, args.get(1), "wrap")?;
@@ -1448,6 +1685,7 @@ fn set_render_to_texture<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let Some(Value::Object(texture)) = args.first().copied() else {
         return Ok(Value::Undefined);
     };
@@ -1484,11 +1722,12 @@ fn set_render_to_texture<'gc>(
 }
 
 fn set_render_to_back_buffer<'gc>(
-    _activation: &mut Activation<'_, 'gc>,
+    activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        check_context3d_not_disposed(activation, context3d)?;
         context3d.set_render_to_back_buffer();
     }
     Ok(Value::Undefined)
@@ -1502,6 +1741,7 @@ fn set_scissor_rectangle<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let rectangle = args
         .try_get_object(activation, 0)?
         .map(|object| crate::avm1::globals::movie_clip::object_to_rectangle(activation, object))
@@ -1519,6 +1759,7 @@ fn set_stencil_actions<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let triangle_face = parse_optional_context3d_enum(
         activation,
         args.get(0),
@@ -1567,6 +1808,7 @@ fn set_stencil_reference_value<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let reference_value = args.get_i32(activation, 0)? as u32;
     let read_mask = args
         .get_optional(1)
@@ -1590,6 +1832,7 @@ fn set_program_constants_from_vector<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let program_type: ProgramType = parse_context3d_enum(activation, args.get(0), "programType")?;
     let first_register = args.get_i32(activation, 1)? as u32;
     let vector = args.get_object(activation, 2)?;
@@ -1628,6 +1871,7 @@ fn set_program_constants_from_byte_array<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let program_type: ProgramType = parse_context3d_enum(activation, args.get(0), "programType")?;
     let first_register = args.get_u32(activation, 1)?;
     let num_registers = args.get_i32(activation, 2)?;
@@ -1664,6 +1908,7 @@ fn set_program_constants_from_matrix<'gc>(
     let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
+    check_context3d_not_disposed(activation, context3d)?;
     let program_type: ProgramType = parse_context3d_enum(activation, args.get(0), "programType")?;
     let first_register = args.get_i32(activation, 1)? as u32;
     let matrix = args.get_object(activation, 2)?;
@@ -1727,6 +1972,7 @@ fn set_vertex_buffer_at<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        check_context3d_not_disposed(activation, context3d)?;
         let index = args.get_i32(activation, 0)?;
         if !(0..8).contains(&index) {
             return Err(throw_error(
@@ -1787,6 +2033,7 @@ fn draw_triangles<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        check_context3d_not_disposed(activation, context3d)?;
         let Some(Value::Object(index_buffer)) = args.first().copied() else {
             return Ok(Value::Undefined);
         };
@@ -1838,6 +2085,7 @@ fn set_culling<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        check_context3d_not_disposed(activation, context3d)?;
         let face: Context3DTriangleFace =
             parse_context3d_enum(activation, args.get(0), "triangleFaceToCull")?;
         context3d.set_culling(face);
@@ -1851,6 +2099,7 @@ fn set_color_mask<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        check_context3d_not_disposed(activation, context3d)?;
         let red = args
             .get(0)
             .copied()
@@ -1882,6 +2131,7 @@ fn set_depth_test<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        check_context3d_not_disposed(activation, context3d)?;
         let depth_mask = args
             .get(0)
             .copied()
@@ -1900,6 +2150,7 @@ fn set_blend_factors<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Context3D(context3d) = this.native() {
+        check_context3d_not_disposed(activation, context3d)?;
         let source: Context3DBlendFactor =
             parse_context3d_enum(activation, args.get(0), "sourceFactor")?;
         let destination: Context3DBlendFactor =

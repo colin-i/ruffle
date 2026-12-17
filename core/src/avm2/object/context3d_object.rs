@@ -52,6 +52,7 @@ impl<'gc> Context3DObject<'gc> {
                 stage3d,
                 avm1_object: Lock::new(None),
                 enable_error_checking: Cell::new(false),
+                disposed: Cell::new(false),
             },
         ))
     }
@@ -70,6 +71,15 @@ impl<'gc> Context3DObject<'gc> {
 
     pub fn enable_error_checking(self) -> bool {
         self.0.enable_error_checking.get()
+    }
+
+    pub fn is_disposed(self) -> bool {
+        self.0.disposed.get()
+    }
+
+    pub fn dispose(self) {
+        self.0.disposed.set(true);
+        self.0.render_context.set(None);
     }
 
     pub fn set_enable_error_checking(self, enable: bool) {
@@ -556,6 +566,8 @@ pub struct Context3DData<'gc> {
     avm1_object: Lock<Option<crate::avm1::Object<'gc>>>,
 
     enable_error_checking: Cell<bool>,
+
+    disposed: Cell<bool>,
 }
 
 impl<'gc> TObject<'gc> for Context3DObject<'gc> {
