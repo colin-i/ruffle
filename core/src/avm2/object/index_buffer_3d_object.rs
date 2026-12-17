@@ -56,7 +56,7 @@ impl<'gc> IndexBuffer3DObject<'gc> {
     }
 
     pub fn is_disposed(self) -> bool {
-        self.0.disposed.get()
+        self.0.disposed.get() || self.context3d().is_disposed()
     }
 
     pub fn dispose(self) {

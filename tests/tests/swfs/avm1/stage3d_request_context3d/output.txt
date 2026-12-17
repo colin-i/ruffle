@@ -27,6 +27,22 @@ ByteArray readBytes supports overlapping self-copy: true
 ByteArray readBytes reads remaining bytes by default: true
 ByteArray out-of-range read rejected: true
 ByteArray position preserved after failed read: true
+ByteArray UTF strings and bytesAvailable: true
+ByteArray incomplete UTF read rejected: true
+ByteArray position after incomplete UTF read: true
+ByteArray short UTFBytes read rejected: true
+ByteArray bytesAvailable property is read-only: true
+ByteArray Windows-1252 multi-byte round trip: true
+ByteArray UTF-16LE multi-byte round trip: true
+ByteArray UTF-16BE multi-byte round trip: true
+ByteArray out-of-range multi-byte read rejected: true
+ByteArray boolean and unsigned short writes: true
+ByteArray clear resets length, position, and bytesAvailable: true
+ByteArray remains writable after clear: true
+ByteArray zlib compress/uncompress round trip: true
+ByteArray invalid compression algorithm rejected: true
+ByteArray invalid compressed data rejected: true
+ByteArray preserved after failed decompression: true
 Invalid vertex buffer stride rejected: true
 Invalid index buffer size rejected: true
 Short vertex buffer upload rejected: true
@@ -38,6 +54,7 @@ Binding disposed VertexBuffer3D rejected: true
 Drawing with disposed IndexBuffer3D rejected: true
 Invalid buffer usage rejected: true
 Program3D shaders uploaded: ok
+Program3D accepts ByteArray shaders: true
 Program constants: ok
 ByteArray program constants: ok
 Short ByteArray program constants rejected: true
@@ -83,6 +100,10 @@ Invalid sampler wrap rejected: true
 Invalid sampler mipfilter rejected: true
 Cube texture sampled: ok
 ATF cubemap samples all six face colors: true
+Malformed async ATF upload returns before parsing: true
+Async upload can be disposed before callback: true
+Async 2D upload returns before textureReady: true
+Async 6-face, 2-mip cube upload returns before textureReady: true
 Scissor rectangle: ok
 Render target: ok
 Program, vertex binding, and triangle draw: ok
@@ -99,6 +120,7 @@ Render texture sampled: ok
 Invalid AGAL upload throws: true
 Selecting invalid Program3D throws: true
 Selecting disposed Program3D throws: true
+Upload to disposed Program3D rejected: true
 Texture dispose: ok
 Upload to disposed Texture rejected: true
 Binding disposed Texture rejected: true
@@ -107,4 +129,10 @@ Out-of-range triangle draw rejected: true
 drawToBitmapData captures magenta triangle: true
 Context3D state and frame calls: ok
 Draw without clear rejected: true
+Async 2D textureReady event: true
+Async cube textureReady event: true
+Failed async uploads do not dispatch textureReady: true
 Context3D dispose clears Stage3D context: true
+Old Context3D rejects calls after dispose: true
+Texture use after Context3D dispose rejected: true
+Program3D use after Context3D dispose rejected: true

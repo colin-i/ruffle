@@ -42,16 +42,47 @@ stage3d.onContext3DCreate = function() {
 };
 stage3d.requestContext3DMatchingProfiles(new Array("baselineConstrained", "baseline"));
 var disposeOnNextFrame = false;
+var stage3DTestStarted = false;
+var context3DForDispose;
+var textureForDispose;
+var programForDispose;
 _root.onEnterFrame = function() {
     if (disposeOnNextFrame) {
-        Stage.stage3Ds[0].context3D.dispose(false);
+        context3DForDispose.dispose(false);
         trace("Context3D dispose clears Stage3D context: " + (stage3d.context3D == null));
+        var disposedContextCallCaught = false;
+        try {
+            context3DForDispose.clear();
+        } catch (error) {
+            disposedContextCallCaught = true;
+        }
+        trace("Old Context3D rejects calls after dispose: " + disposedContextCallCaught);
+        var disposedTextureUseCaught = false;
+        try {
+            textureForDispose.uploadFromByteArray(new flash.utils.ByteArray(), 0);
+        } catch (error) {
+            disposedTextureUseCaught = true;
+        }
+        trace("Texture use after Context3D dispose rejected: " + disposedTextureUseCaught);
+        var disposedProgramUseCaught = false;
+        try {
+            programForDispose.upload(new Array(), new Array());
+        } catch (error) {
+            disposedProgramUseCaught = true;
+        }
+        trace("Program3D use after Context3D dispose rejected: " + disposedProgramUseCaught);
         _root.onEnterFrame = null;
         return undefined;
     }
 
     var context3D = Stage.stage3Ds[0].context3D;
     if (context3D != null) {
+        if (stage3DTestStarted) {
+            return undefined;
+        }
+        stage3DTestStarted = true;
+        context3DForDispose = context3D;
+
         trace("Context3D after request: " + typeof(context3D));
         trace("Context3D identity preserved: " + (Stage.stage3Ds[0].context3D == context3D));
         context3D.enableErrorChecking = true;
@@ -79,6 +110,7 @@ _root.onEnterFrame = function() {
         trace("VertexBuffer3D: " + typeof(vertexBuffer));
         trace("IndexBuffer3D: " + typeof(indexBuffer));
         var program = context3D.createProgram();
+        programForDispose = program;
         trace("Program3D: " + typeof(program));
         trace("Program3D upload: " + typeof(program.upload));
         var vertexValues = new Array(
@@ -180,6 +212,124 @@ _root.onEnterFrame = function() {
         }
         trace("ByteArray out-of-range read rejected: " + byteArrayReadOutOfRangeCaught);
         trace("ByteArray position preserved after failed read: " + (shortByteArrayRead.position == 0));
+        var utfByteArray = new flash.utils.ByteArray();
+        utfByteArray.endian = "littleEndian";
+        utfByteArray.writeUTF("Ruffle π");
+        utfByteArray.writeUTFBytes("é");
+        var utfLength = utfByteArray.length;
+        utfByteArray.position = 0;
+        var utfString = utfByteArray.readUTF();
+        var bytesAvailableAfterUtf = utfByteArray.bytesAvailable;
+        var utfBytesString = utfByteArray.readUTFBytes(2);
+        trace("ByteArray UTF strings and bytesAvailable: " +
+            (utfString == "Ruffle π" && utfBytesString == "é" &&
+            bytesAvailableAfterUtf == 2 && utfByteArray.bytesAvailable == 0 &&
+            utfByteArray.position == utfLength));
+        var incompleteUtfByteArray = new flash.utils.ByteArray();
+        incompleteUtfByteArray.writeShort(4);
+        incompleteUtfByteArray.writeByte(65);
+        incompleteUtfByteArray.position = 0;
+        var incompleteUtfReadCaught = false;
+        try {
+            incompleteUtfByteArray.readUTF();
+        } catch (error) {
+            incompleteUtfReadCaught = true;
+        }
+        trace("ByteArray incomplete UTF read rejected: " + incompleteUtfReadCaught);
+        trace("ByteArray position after incomplete UTF read: " +
+            (incompleteUtfByteArray.position == 2));
+        var shortUtfBytes = new flash.utils.ByteArray();
+        shortUtfBytes.writeUTFBytes("A");
+        shortUtfBytes.position = 0;
+        var shortUtfBytesReadCaught = false;
+        try {
+            shortUtfBytes.readUTFBytes(2);
+        } catch (error) {
+            shortUtfBytesReadCaught = true;
+        }
+        trace("ByteArray short UTFBytes read rejected: " + shortUtfBytesReadCaught);
+        utfByteArray.bytesAvailable = 99;
+        trace("ByteArray bytesAvailable property is read-only: " +
+            (utfByteArray.bytesAvailable == 0));
+        var windows1252ByteArray = new flash.utils.ByteArray();
+        windows1252ByteArray.writeMultiByte("Café €", "windows-1252");
+        windows1252ByteArray.position = 0;
+        trace("ByteArray Windows-1252 multi-byte round trip: " +
+            (windows1252ByteArray.readMultiByte(windows1252ByteArray.length, "windows-1252") == "Café €"));
+        var utf16LittleByteArray = new flash.utils.ByteArray();
+        utf16LittleByteArray.writeMultiByte("ΩЖ", "utf-16le");
+        utf16LittleByteArray.position = 0;
+        trace("ByteArray UTF-16LE multi-byte round trip: " +
+            (utf16LittleByteArray.length == 4 &&
+            utf16LittleByteArray.readMultiByte(4, "utf-16le") == "ΩЖ"));
+        var utf16BigByteArray = new flash.utils.ByteArray();
+        utf16BigByteArray.writeMultiByte("ΩЖ", "utf-16be");
+        utf16BigByteArray.position = 0;
+        trace("ByteArray UTF-16BE multi-byte round trip: " +
+            (utf16BigByteArray.length == 4 &&
+            utf16BigByteArray.readMultiByte(4, "utf-16be") == "ΩЖ"));
+        var shortMultiByteRead = new flash.utils.ByteArray();
+        shortMultiByteRead.writeByte(65);
+        shortMultiByteRead.position = 0;
+        var multiByteReadOutOfRangeCaught = false;
+        try {
+            shortMultiByteRead.readMultiByte(2, "utf-8");
+        } catch (error) {
+            multiByteReadOutOfRangeCaught = true;
+        }
+        trace("ByteArray out-of-range multi-byte read rejected: " + multiByteReadOutOfRangeCaught);
+        var primitiveWriteTest = new flash.utils.ByteArray();
+        primitiveWriteTest.endian = "littleEndian";
+        primitiveWriteTest.writeBoolean(true);
+        primitiveWriteTest.writeBoolean(false);
+        primitiveWriteTest.writeUnsignedShort(50000);
+        primitiveWriteTest.position = 0;
+        trace("ByteArray boolean and unsigned short writes: " +
+            (primitiveWriteTest.readBoolean() && !primitiveWriteTest.readBoolean() &&
+            primitiveWriteTest.readUnsignedShort() == 50000 &&
+            primitiveWriteTest.position == 4));
+        primitiveWriteTest.position = 2;
+        primitiveWriteTest.clear();
+        trace("ByteArray clear resets length, position, and bytesAvailable: " +
+            (primitiveWriteTest.length == 0 && primitiveWriteTest.position == 0 &&
+            primitiveWriteTest.bytesAvailable == 0));
+        primitiveWriteTest.writeByte(7);
+        primitiveWriteTest.position = 0;
+        trace("ByteArray remains writable after clear: " +
+            (primitiveWriteTest.readUnsignedByte() == 7));
+        var compressionByteArray = new flash.utils.ByteArray();
+        compressionByteArray.writeUTFBytes("Ruffle ByteArray compression round trip");
+        var uncompressedLength = compressionByteArray.length;
+        compressionByteArray.compress("zlib");
+        var compressionPositionAtEnd =
+            compressionByteArray.length > 0 && compressionByteArray.position == compressionByteArray.length;
+        compressionByteArray.position = 0;
+        compressionByteArray.uncompress("zlib");
+        var decompressionPositionAtStart = compressionByteArray.position == 0;
+        var uncompressedText = compressionByteArray.readUTFBytes(uncompressedLength);
+        trace("ByteArray zlib compress/uncompress round trip: " +
+            (uncompressedText == "Ruffle ByteArray compression round trip" &&
+            compressionByteArray.length == uncompressedLength &&
+            compressionPositionAtEnd && decompressionPositionAtStart));
+        var invalidCompressionAlgorithmCaught = false;
+        try {
+            compressionByteArray.compress("invalid");
+        } catch (error) {
+            invalidCompressionAlgorithmCaught = true;
+        }
+        trace("ByteArray invalid compression algorithm rejected: " + invalidCompressionAlgorithmCaught);
+        var invalidCompressedByteArray = new flash.utils.ByteArray();
+        invalidCompressedByteArray.writeUTFBytes("not compressed data");
+        invalidCompressedByteArray.position = 0;
+        var invalidDecompressionCaught = false;
+        try {
+            invalidCompressedByteArray.uncompress("zlib");
+        } catch (error) {
+            invalidDecompressionCaught = true;
+        }
+        trace("ByteArray invalid compressed data rejected: " + invalidDecompressionCaught);
+        trace("ByteArray preserved after failed decompression: " +
+            (invalidCompressedByteArray.length == 19 && invalidCompressedByteArray.position == 0));
         var invalidVertexBufferCaught = false;
         try {
             context3D.createVertexBuffer(3, 65);
@@ -274,6 +424,26 @@ _root.onEnterFrame = function() {
         );
         program.upload(textureVertexShader, fragmentShader);
         trace("Program3D shaders uploaded: ok");
+        var vertexShaderByteArray = new flash.utils.ByteArray();
+        var fragmentShaderByteArray = new flash.utils.ByteArray();
+        for (var shaderUploadByte = 0; shaderUploadByte < textureVertexShader.length;) {
+            vertexShaderByteArray.writeByte(textureVertexShader[shaderUploadByte]);
+            shaderUploadByte++;
+        }
+        for (var shaderUploadByte = 0; shaderUploadByte < fragmentShader.length;) {
+            fragmentShaderByteArray.writeByte(fragmentShader[shaderUploadByte]);
+            shaderUploadByte++;
+        }
+        vertexShaderByteArray.position = vertexShaderByteArray.length;
+        fragmentShaderByteArray.position = fragmentShaderByteArray.length;
+        var byteArrayProgram = context3D.createProgram();
+        var byteArrayProgramUploadFailed = false;
+        try {
+            byteArrayProgram.upload(vertexShaderByteArray, fragmentShaderByteArray);
+        } catch (error) {
+            byteArrayProgramUploadFailed = true;
+        }
+        trace("Program3D accepts ByteArray shaders: " + !byteArrayProgramUploadFailed);
         context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 1, 1), 1);
         trace("Program constants: ok");
         var constantBytes = new flash.utils.ByteArray();
@@ -325,6 +495,7 @@ _root.onEnterFrame = function() {
         }
         trace("Out-of-range matrix constants rejected: " + invalidMatrixConstantsCaught);
         var texture = context3D.createTexture(2, 2, "bgra", false, 0);
+        textureForDispose = texture;
         var textureSource = new flash.display.BitmapData(2, 2, false, 0xFFFF00FF);
         texture.uploadFromBitmapData(textureSource);
         context3D.setTextureAt(0, texture);
@@ -779,6 +950,96 @@ _root.onEnterFrame = function() {
             sampleFace++;
         }
         trace("ATF cubemap samples all six face colors: " + atfCubeFacesSampledCorrectly);
+        var asyncTextureReadyEvents = 0;
+        var malformedAsyncTextureReadyEvents = 0;
+        var malformedAsyncTexture = context3D.createTexture(1, 1, "bgra", false, 0);
+        malformedAsyncTexture.addEventListener("textureReady", function(event) {
+            malformedAsyncTextureReadyEvents++;
+            trace("Malformed async ATF unexpectedly dispatched textureReady");
+        });
+        var malformedAsyncBytes = new flash.utils.ByteArray();
+        var malformedAsyncUploadReturned = false;
+        var malformedAsyncUploadThrew = false;
+        try {
+            malformedAsyncTexture.uploadCompressedTextureFromByteArray(malformedAsyncBytes, 0, true);
+            malformedAsyncUploadReturned = true;
+        } catch (error) {
+            malformedAsyncUploadThrew = true;
+        }
+        trace("Malformed async ATF upload returns before parsing: " +
+            (malformedAsyncUploadReturned && !malformedAsyncUploadThrew));
+
+        var disposedAsyncTextureReadyEvents = 0;
+        var disposedAsyncTexture = context3D.createTexture(1, 1, "bgra", false, 0);
+        disposedAsyncTexture.addEventListener("textureReady", function(event) {
+            disposedAsyncTextureReadyEvents++;
+            trace("Disposed async texture unexpectedly dispatched textureReady");
+        });
+        var disposedAsyncUploadReturned = false;
+        var disposedAsyncUploadThrew = false;
+        try {
+            disposedAsyncTexture.uploadCompressedTextureFromByteArray(validAtfBytes, 0, true);
+            disposedAsyncUploadReturned = true;
+        } catch (error) {
+            disposedAsyncUploadThrew = true;
+        }
+        disposedAsyncTexture.dispose();
+        trace("Async upload can be disposed before callback: " +
+            (disposedAsyncUploadReturned && !disposedAsyncUploadThrew));
+
+        var asyncTexture = context3D.createTexture(1, 1, "bgra", false, 0);
+        var async2DTextureReady = false;
+        asyncTexture.addEventListener("textureReady", function(event) {
+            async2DTextureReady = event.type == "textureReady" &&
+                event.target == asyncTexture &&
+                event.currentTarget == asyncTexture;
+            trace("Async 2D textureReady event: " + async2DTextureReady);
+            if (async2DTextureReady) {
+                asyncTextureReadyEvents++;
+                if (asyncTextureReadyEvents == 2) {
+                    trace(
+                        "Failed async uploads do not dispatch textureReady: " +
+                        (malformedAsyncTextureReadyEvents == 0 &&
+                        disposedAsyncTextureReadyEvents == 0)
+                    );
+                    disposeOnNextFrame = true;
+                }
+            }
+        });
+        asyncTexture.uploadCompressedTextureFromByteArray(validAtfBytes, 0, true);
+        trace("Async 2D upload returns before textureReady: " + !async2DTextureReady);
+        validAtfBytes.position = 0;
+        validAtfBytes.writeByte(0);
+
+        var asyncCubeTexture = context3D.createCubeTexture(2, "bgra", false, 0);
+        var asyncCubeTextureReady = false;
+        asyncCubeTexture.addEventListener("textureReady", function(event) {
+            asyncCubeTextureReady = event.type == "textureReady" &&
+                event.target == asyncCubeTexture &&
+                event.currentTarget == asyncCubeTexture;
+            trace("Async cube textureReady event: " + asyncCubeTextureReady);
+            if (asyncCubeTextureReady) {
+                asyncTextureReadyEvents++;
+                if (asyncTextureReadyEvents == 2) {
+                    trace(
+                        "Failed async uploads do not dispatch textureReady: " +
+                        (malformedAsyncTextureReadyEvents == 0 &&
+                        disposedAsyncTextureReadyEvents == 0)
+                    );
+                    disposeOnNextFrame = true;
+                }
+            }
+        });
+        var removedTextureReadyListener = function(event) {
+            trace("Removed textureReady listener fired unexpectedly");
+        };
+        asyncCubeTexture.addEventListener("textureReady", removedTextureReadyListener);
+        asyncCubeTexture.removeEventListener("textureReady", removedTextureReadyListener);
+        asyncCubeTexture.uploadCompressedTextureFromByteArray(validCubeAtfBytes, 0, true);
+        trace("Async 6-face, 2-mip cube upload returns before textureReady: " +
+            !asyncCubeTextureReady);
+        validCubeAtfBytes.position = 0;
+        validCubeAtfBytes.writeByte(0);
         context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
         context3D.setTextureAt(0, texture);
         context3D.setProgram(program);
@@ -881,6 +1142,13 @@ _root.onEnterFrame = function() {
             disposedProgramSelectionCaught = true;
         }
         trace("Selecting disposed Program3D throws: " + disposedProgramSelectionCaught);
+        var disposedProgramUploadCaught = false;
+        try {
+            disposedProgram.upload(colorVertexShader, colorFragmentShader);
+        } catch (error) {
+            disposedProgramUploadCaught = true;
+        }
+        trace("Upload to disposed Program3D rejected: " + disposedProgramUploadCaught);
         var disposableTexture = context3D.createTexture(2, 2, "bgra", false, 0);
         context3D.setTextureAt(7, disposableTexture);
         disposableTexture.dispose();
@@ -921,6 +1189,5 @@ _root.onEnterFrame = function() {
             drawWithoutClearCaught = true;
         }
         trace("Draw without clear rejected: " + drawWithoutClearCaught);
-        disposeOnNextFrame = true;
     }
 };
