@@ -38,6 +38,30 @@ try {
 trace("Invalid matching profile entry rejected: " + invalidMatchingProfileCaught);
 
 var context3DCreateCount = 0;
+var context3DCreateEventCount = 0;
+var removedContext3DListenerFired = false;
+var removedContext3DListener = function(event) {
+    removedContext3DListenerFired = true;
+};
+stage3d.addEventListener("context3DCreate", removedContext3DListener);
+stage3d.removeEventListener("context3DCreate", removedContext3DListener);
+var context3DCreateListener = function(event) {
+    context3DCreateEventCount++;
+    if (context3DCreateEventCount == 1) {
+        trace("Stage3D context3DCreate event fields: " +
+            (event.type == "context3DCreate" &&
+            event.target == stage3d &&
+            event.currentTarget == stage3d &&
+            !event.bubbles &&
+            !event.cancelable &&
+            event.eventPhase == 2));
+    }
+};
+stage3d.addEventListener("context3DCreate", context3DCreateListener);
+stage3d.addEventListener("context3DCreate", context3DCreateListener);
+trace("Stage3D EventDispatcher methods available: " +
+    (typeof(stage3d.addEventListener) == "function" &&
+    typeof(stage3d.removeEventListener) == "function"));
 stage3d.onContext3DCreate = function() {
     context3DCreateCount++;
     if (context3DCreateCount == 1) {
@@ -127,6 +151,10 @@ _root.onEnterFrame = function() {
                 }
                 trace("Context3D recreated by dispose(true) is usable: " +
                     explicitlyRecreatedContextUsable);
+                trace("Stage3D listeners fire once per context creation: " +
+                    (context3DCreateEventCount == 3));
+                trace("Removed Stage3D listener was not called: " +
+                    !removedContext3DListenerFired);
                 context3D.dispose(false);
                 trace("Final dispose(false) clears Stage3D context: " +
                     (stage3d.context3D == null));
@@ -875,7 +903,6 @@ _root.onEnterFrame = function() {
             invalidSamplerMipCaught = true;
         }
         trace("Invalid sampler mipfilter rejected: " + invalidSamplerMipCaught);
-        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
         var cubeProgram = context3D.createProgram();
         var cubeFragmentShader = new Array();
         for (var shaderByte = 0; shaderByte < fragmentShader.length;) {
@@ -888,6 +915,13 @@ _root.onEnterFrame = function() {
         context3D.setProgram(cubeProgram);
         context3D.setVertexBufferAt(0, vertexBuffer, 0, "float3");
         context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnearest");
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        trace("Nearest mip sampler state: ok");
+        context3D.setSamplerStateAt(0, "clamp", "linear", "miplinear");
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        trace("Linear mip sampler state: ok");
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
         context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Cube texture sampled: ok");
         var atfCubeFaceHex = new Array(

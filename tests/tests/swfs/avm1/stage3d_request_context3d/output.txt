@@ -5,6 +5,8 @@ Invalid Stage3D coordinate rejected: true
 Invalid Context3D profile rejected: true
 Empty matching profiles rejected: true
 Invalid matching profile entry rejected: true
+Stage3D EventDispatcher methods available: true
+Stage3D context3DCreate event fields: true
 onContext3DCreate fired: true
 Context3D after request: object
 Context3D identity preserved: true
@@ -98,6 +100,8 @@ Sampler state: ok
 Anisotropic sampler state: ok
 Invalid sampler wrap rejected: true
 Invalid sampler mipfilter rejected: true
+Nearest mip sampler state: ok
+Linear mip sampler state: ok
 Cube texture sampled: ok
 ATF cubemap samples all six face colors: true
 Malformed async ATF upload returns before parsing: true
@@ -142,4 +146,6 @@ dispose(true) requests recreation: true
 Context3D disposed with true rejects calls: true
 dispose(true) created a fresh Context3D: true
 Context3D recreated by dispose(true) is usable: true
+Stage3D listeners fire once per context creation: true
+Removed Stage3D listener was not called: true
 Final dispose(false) clears Stage3D context: true

@@ -508,6 +508,13 @@ pub enum Context3DTextureFilter {
     Nearest,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Context3DMipFilter {
+    None,
+    Nearest,
+    Linear,
+}
+
 impl FromWStr for Context3DTextureFilter {
     type Err = ();
 
@@ -628,6 +635,7 @@ pub enum Context3DCommand<'a> {
         sampler: u32,
         wrap: Context3DWrapMode,
         filter: Context3DTextureFilter,
+        mip_filter: Context3DMipFilter,
     },
     SetScissorRectangle {
         rect: Option<Rectangle<Twips>>,

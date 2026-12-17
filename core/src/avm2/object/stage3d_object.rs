@@ -84,6 +84,13 @@ impl<'gc> Stage3DObject<'gc> {
                 crate::avm1::Avm1::run_stack_frame_for_method(
                     root_clip,
                     avm1_stage3d,
+                    AvmString::new_utf8(context.gc(), "_dispatchContext3DCreate"),
+                    &[],
+                    context,
+                );
+                crate::avm1::Avm1::run_stack_frame_for_method(
+                    root_clip,
+                    avm1_stage3d,
                     AvmString::new_utf8(context.gc(), "onContext3DCreate"),
                     &[],
                     context,

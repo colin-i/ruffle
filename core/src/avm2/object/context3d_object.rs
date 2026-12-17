@@ -15,7 +15,7 @@ use naga_agal::AgalError;
 use ruffle_common::utils::HasPrefixField;
 use ruffle_render::backend::{
     BufferUsage, Context3D, Context3DBlendFactor, Context3DCommand, Context3DCompareMode,
-    Context3DStencilAction, Context3DTextureFormat, Context3DTriangleFace,
+    Context3DMipFilter, Context3DStencilAction, Context3DTextureFormat, Context3DTriangleFace,
     Context3DVertexBufferFormat, ProgramType, Texture, VertexBuffer,
 };
 use ruffle_render::commands::CommandHandler;
@@ -501,11 +501,22 @@ impl<'gc> Context3DObject<'gc> {
         wrap: ruffle_render::backend::Context3DWrapMode,
         filter: ruffle_render::backend::Context3DTextureFilter,
     ) {
+        self.set_sampler_state_at_with_mip_filter(sampler, wrap, filter, Context3DMipFilter::None);
+    }
+
+    pub(crate) fn set_sampler_state_at_with_mip_filter(
+        self,
+        sampler: u32,
+        wrap: ruffle_render::backend::Context3DWrapMode,
+        filter: ruffle_render::backend::Context3DTextureFilter,
+        mip_filter: Context3DMipFilter,
+    ) {
         self.with_context_3d(|ctx| {
             ctx.process_command(Context3DCommand::SetSamplerStateAt {
                 sampler,
                 wrap,
                 filter,
+                mip_filter,
             })
         });
     }
