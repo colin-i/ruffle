@@ -43,6 +43,7 @@ const STAGE3D_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
     "addEventListener" => method(stage3d_add_event_listener);
     "removeEventListener" => method(stage3d_remove_event_listener);
     "_dispatchContext3DCreate" => method(dispatch_stage3d_context3d_create; DONT_ENUM);
+    "_dispatchContext3DError" => method(dispatch_stage3d_context3d_error; DONT_ENUM);
     "x" => property(stage3d_x, set_stage3d_x);
     "y" => property(stage3d_y, set_stage3d_y);
     "visible" => property(stage3d_visible, set_stage3d_visible);
@@ -466,6 +467,64 @@ fn dispatch_stage3d_context3d_create<'gc>(
     Ok(Value::Undefined)
 }
 
+fn dispatch_stage3d_context3d_error<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let registry_key = AvmString::new_utf8(activation.gc(), "_eventListeners");
+    let Value::Object(registry) = this.get(registry_key, activation)? else {
+        return Ok(Value::Undefined);
+    };
+    let event_type = AvmString::new_utf8(activation.gc(), "error");
+    let Value::Object(listeners) = registry.get(event_type, activation)? else {
+        return Ok(Value::Undefined);
+    };
+
+    let mut callbacks = Vec::new();
+    let length = listeners.length(activation)?.max(0);
+    for index in 0..length {
+        if let Value::Object(listener) = listeners.get_element(activation, index)
+            && listener.as_function().is_some()
+        {
+            callbacks.push(listener);
+        }
+    }
+
+    let object_proto = activation.prototypes().object;
+    let event = Object::new(activation.strings(), Some(object_proto));
+    let type_key = AvmString::new_utf8(activation.gc(), "type");
+    let target_key = AvmString::new_utf8(activation.gc(), "target");
+    let current_target_key = AvmString::new_utf8(activation.gc(), "currentTarget");
+    let bubbles_key = AvmString::new_utf8(activation.gc(), "bubbles");
+    let cancelable_key = AvmString::new_utf8(activation.gc(), "cancelable");
+    let event_phase_key = AvmString::new_utf8(activation.gc(), "eventPhase");
+    let text_key = AvmString::new_utf8(activation.gc(), "text");
+    let error_id_key = AvmString::new_utf8(activation.gc(), "errorID");
+    event.set(type_key, event_type, activation)?;
+    event.set(target_key, this, activation)?;
+    event.set(current_target_key, this, activation)?;
+    event.set(bubbles_key, false, activation)?;
+    event.set(cancelable_key, false, activation)?;
+    event.set(event_phase_key, 2, activation)?;
+    event.set(
+        text_key,
+        args.first().copied().unwrap_or(Value::Undefined),
+        activation,
+    )?;
+    event.set(error_id_key, 0, activation)?;
+
+    for callback in callbacks {
+        callback.call(
+            "[Stage3D Error Listener]",
+            activation,
+            Value::Object(callback),
+            &[event.into()],
+        )?;
+    }
+    Ok(Value::Undefined)
+}
+
 fn throw_error<'gc>(activation: &mut Activation<'_, 'gc>, message: &str) -> Error<'gc> {
     Error::ThrownValue(AvmString::new_utf8(activation.gc(), message).into())
 }
@@ -607,10 +666,12 @@ fn context3d_driver_info<'gc>(
     this: Object<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let NativeObject::Context3D(_) = this.native() else {
+    let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
-    Ok(AvmString::new_utf8(activation.gc(), "Dummy Ruffle driver").into())
+    check_context3d_not_disposed(activation, context3d)?;
+    let driver_info = context3d.with_context_3d(|ctx| ctx.driver_info());
+    Ok(AvmString::new_utf8(activation.gc(), &driver_info).into())
 }
 
 fn context3d_enable_error_checking<'gc>(
@@ -641,25 +702,29 @@ fn set_context3d_enable_error_checking<'gc>(
 }
 
 fn max_back_buffer_width<'gc>(
-    _activation: &mut Activation<'_, 'gc>,
+    activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let NativeObject::Context3D(_) = this.native() else {
+    let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
-    Ok(2048.into())
+    check_context3d_not_disposed(activation, context3d)?;
+    let max_width = context3d.with_context_3d(|ctx| ctx.max_back_buffer_width());
+    Ok(max_width.into())
 }
 
 fn max_back_buffer_height<'gc>(
-    _activation: &mut Activation<'_, 'gc>,
+    activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let NativeObject::Context3D(_) = this.native() else {
+    let NativeObject::Context3D(context3d) = this.native() else {
         return Ok(Value::Undefined);
     };
-    Ok(2048.into())
+    check_context3d_not_disposed(activation, context3d)?;
+    let max_height = context3d.with_context_3d(|ctx| ctx.max_back_buffer_height());
+    Ok(max_height.into())
 }
 
 fn context3d_profile<'gc>(
@@ -2208,6 +2273,14 @@ fn draw_triangles<'gc>(
                 "All buffers need to be cleared every frame before drawing.",
             ));
         }
+        if context3d.enable_error_checking()
+            && !context3d.with_context_3d(|ctx| ctx.scissor_rectangle_is_valid())
+        {
+            return Err(throw_error(
+                activation,
+                "Scissor rectangle is set but does not intersect the framebuffer.",
+            ));
+        }
         let first_index = first_index as u32;
         let available_indices = index_buffer.count();
         let triangle_count = if num_triangles == -1 {
@@ -2219,6 +2292,14 @@ fn draw_triangles<'gc>(
             > available_indices
         {
             return Err(throw_error(activation, "Invalid Context3D triangle range"));
+        }
+        if context3d.enable_error_checking()
+            && context3d.with_context_3d(|ctx| ctx.missing_vertex_attribute_data())
+        {
+            return Err(throw_error(
+                activation,
+                "Stream is read by the current vertex program but is not set.",
+            ));
         }
         context3d.draw_triangles(index_buffer, first_index, triangle_count as i32);
     }

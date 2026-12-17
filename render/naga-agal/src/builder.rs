@@ -260,6 +260,40 @@ pub struct ParsedBytecode {
     operations: Vec<(Opcode, DestField, SourceField, Source2)>,
 }
 
+fn validate_register_index(
+    register_type: &RegisterType,
+    index: u16,
+    version: AgalVersion,
+    shader_type: ShaderType,
+    field: &'static str,
+) -> Result<(), AgalError> {
+    let limit = match register_type {
+        RegisterType::Attribute => MAX_VERTEX_ATTRIBUTES,
+        RegisterType::Constant => match shader_type {
+            ShaderType::Vertex => VERTEX_PROGRAM_CONSTANTS as usize,
+            ShaderType::Fragment => FRAGMENT_PROGRAM_CONSTANTS as usize,
+        },
+        RegisterType::Temporary => match version {
+            AgalVersion::Agal1 => 8,
+            AgalVersion::Agal2 => 26,
+        },
+        RegisterType::Output | RegisterType::FragmentRegister => 1,
+        RegisterType::Varying => match version {
+            AgalVersion::Agal1 => 8,
+            AgalVersion::Agal2 => 10,
+        },
+        RegisterType::Sampler => MAX_TEXTURES,
+    };
+
+    if index as usize >= limit {
+        return Err(AgalError::InvalidTokenField {
+            field,
+            value: index,
+        });
+    }
+    Ok(())
+}
+
 impl<'a> NagaBuilder<'a> {
     pub fn parse_bytecode(mut agal: &[u8]) -> Result<ParsedBytecode, AgalError> {
         let data = &mut agal;
@@ -334,6 +368,13 @@ impl<'a> NagaBuilder<'a> {
             );
 
             if has_dest {
+                validate_register_index(
+                    &dest.register_type,
+                    dest.reg_num,
+                    version,
+                    shader_type,
+                    "destination register index",
+                )?;
                 match dest.register_type {
                     RegisterType::Output | RegisterType::Varying | RegisterType::Temporary => {}
                     RegisterType::Constant => {
@@ -374,6 +415,13 @@ impl<'a> NagaBuilder<'a> {
                 };
 
                 for &(source, operand) in sources {
+                    validate_register_index(
+                        &source.register_type,
+                        source.reg_num,
+                        version,
+                        shader_type,
+                        "source register index",
+                    )?;
                     match source.register_type {
                         RegisterType::Attribute
                         | RegisterType::Constant
@@ -419,6 +467,16 @@ impl<'a> NagaBuilder<'a> {
                             });
                         }
                     }
+                }
+
+                if let Source2::Sampler(sampler) = &source2 {
+                    validate_register_index(
+                        &RegisterType::Sampler,
+                        sampler.reg_num,
+                        version,
+                        shader_type,
+                        "sampler register index",
+                    )?;
                 }
             }
 
@@ -1269,9 +1327,6 @@ impl<'a> NagaBuilder<'a> {
                 let sampler_field = source2.assert_sampler();
 
                 let texture_id = sampler_field.reg_num;
-                if sampler_field.reg_type != RegisterType::Sampler {
-                    panic!("Invalid sample register type {sampler_field:?}");
-                }
 
                 let coord = self.emit_source_field_load(source1, false)?;
                 let coord = match sampler_field.dimension {
@@ -1304,14 +1359,24 @@ impl<'a> NagaBuilder<'a> {
                 };
 
                 let texture_binding = self.emit_texture_load(texture_id, sampler_field.dimension);
+                let level = if sampler_field.texture_lod_bias == 0 {
+                    naga::SampleLevel::Auto
+                } else {
+                    let bias = self.func.expressions.append(
+                        Expression::Literal(Literal::F32(
+                            sampler_field.texture_lod_bias as f32 / 8.0,
+                        )),
+                        Span::UNDEFINED,
+                    );
+                    naga::SampleLevel::Bias(bias)
+                };
                 let tex = self.evaluate_expr(Expression::ImageSample {
                     image: texture_binding.texture_global_var,
                     sampler: texture_binding.sampler_global_var,
                     coordinate: coord,
                     array_index: None,
                     offset: None,
-                    // FIXME - get this from 'LOD_bias' in the sampler field
-                    level: naga::SampleLevel::Auto,
+                    level,
                     depth_ref: None,
                     gather: None,
                     clamp_to_edge: false,

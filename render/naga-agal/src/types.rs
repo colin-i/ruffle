@@ -74,7 +74,13 @@ impl DestField {
     pub fn parse(val: u32) -> Result<DestField, AgalError> {
         let reg_num = (val & 0xFFFF) as u16;
         let write_mask = Mask::from_bits(((val >> 16) & 0xF) as u8).unwrap();
-        let reg_type = RegisterType::from_u16(((val >> 24) & 0xF) as u16).unwrap();
+        let reg_type_value = ((val >> 24) & 0xF) as u8;
+        let reg_type = RegisterType::from_u16(reg_type_value as u16).ok_or(
+            AgalError::InvalidTokenField {
+                field: "destination register type",
+                value: reg_type_value as u16,
+            },
+        )?;
         Ok(DestField {
             register_type: reg_type,
             write_mask,
@@ -110,8 +116,20 @@ impl SourceField {
         let reg_num = (val & 0xFFFF) as u16;
         let indirect_offset = ((val >> 16) & 0xFF) as u8;
         let swizzle = ((val >> 24) & 0xFF) as u8;
-        let register_type = RegisterType::from_u16(((val >> 32) & 0xF) as u16).unwrap();
-        let index_type = RegisterType::from_u16(((val >> 40) & 0xF) as u16).unwrap();
+        let register_type_value = ((val >> 32) & 0xF) as u8;
+        let register_type = RegisterType::from_u16(register_type_value as u16).ok_or(
+            AgalError::InvalidTokenField {
+                field: "source register type",
+                value: register_type_value as u16,
+            },
+        )?;
+        let index_type_value = ((val >> 40) & 0xF) as u8;
+        let index_type = RegisterType::from_u16(index_type_value as u16).ok_or(
+            AgalError::InvalidTokenField {
+                field: "index register type",
+                value: index_type_value as u16,
+            },
+        )?;
         let index_select = ((val >> 48) & 0x3) as u8;
         let direct_mode = DirectMode::from_u16(((val >> 63) & 0x1) as u16).unwrap();
         Ok(SourceField {
@@ -178,10 +196,8 @@ pub struct SamplerField {
     pub dimension: Dimension,
     pub special: Special,
     /// Texture level-of-detail (LOD) bias
-    #[expect(dead_code)]
     pub texture_lod_bias: i8,
     pub reg_num: u16,
-    pub reg_type: RegisterType,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -205,12 +221,48 @@ impl SamplerField {
     pub fn parse(val: u64) -> Result<SamplerField, AgalError> {
         let reg_num = (val & 0xFFFF) as u16;
         let load_bias = ((val >> 16) & 0xFF) as i8;
-        let reg_type = RegisterType::from_u64((val >> 32) & 0xF).unwrap();
-        let dimension = Dimension::from_u64((val >> 44) & 0xF).unwrap();
+        let reg_type_value = ((val >> 32) & 0xF) as u8;
+        let reg_type = RegisterType::from_u64(reg_type_value as u64).ok_or(
+            AgalError::InvalidTokenField {
+                field: "sampler register type",
+                value: reg_type_value as u16,
+            },
+        )?;
+        if reg_type != RegisterType::Sampler {
+            return Err(AgalError::InvalidTokenField {
+                field: "sampler register type",
+                value: reg_type_value as u16,
+            });
+        }
+        let dimension_value = ((val >> 44) & 0xF) as u8;
+        let dimension = Dimension::from_u64(dimension_value as u64).ok_or(
+            AgalError::InvalidTokenField {
+                field: "sampler dimension",
+                value: dimension_value as u16,
+            },
+        )?;
         let special = Special::parse(((val >> 48) & 0xF) as u8).unwrap();
-        let wrapping = Wrapping::from_u64((val >> 52) & 0xF).unwrap();
-        let mipmap = Mipmap::from_u64((val >> 56) & 0xF).unwrap();
-        let filter = Filter::from_u64((val >> 60) & 0xF).unwrap();
+        let wrapping_value = ((val >> 52) & 0xF) as u8;
+        let wrapping = Wrapping::from_u64(wrapping_value as u64).ok_or(
+            AgalError::InvalidTokenField {
+                field: "sampler wrapping mode",
+                value: wrapping_value as u16,
+            },
+        )?;
+        let mipmap_value = ((val >> 56) & 0xF) as u8;
+        let mipmap = Mipmap::from_u64(mipmap_value as u64).ok_or(
+            AgalError::InvalidTokenField {
+                field: "sampler mipmap mode",
+                value: mipmap_value as u16,
+            },
+        )?;
+        let filter_value = ((val >> 60) & 0xF) as u8;
+        let filter = Filter::from_u64(filter_value as u64).ok_or(
+            AgalError::InvalidTokenField {
+                field: "sampler filter mode",
+                value: filter_value as u16,
+            },
+        )?;
 
         Ok(SamplerField {
             filter,
@@ -220,7 +272,6 @@ impl SamplerField {
             texture_lod_bias: load_bias,
             special,
             reg_num,
-            reg_type,
         })
     }
 }

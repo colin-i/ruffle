@@ -270,6 +270,11 @@ impl FromWStr for ProgramType {
 
 pub trait Context3D: Any {
     fn profile(&self) -> Context3DProfile;
+    fn driver_info(&self) -> String;
+    fn max_back_buffer_width(&self) -> u32;
+    fn max_back_buffer_height(&self) -> u32;
+    fn scissor_rectangle_is_valid(&self) -> bool;
+    fn missing_vertex_attribute_data(&mut self) -> bool;
     // The BitmapHandle for the texture we're rendering to
     fn bitmap_handle(&self) -> BitmapHandle;
     // The BitmapHandle for the current back buffer texture, or `None` if the back

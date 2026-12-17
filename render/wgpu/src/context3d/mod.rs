@@ -269,14 +269,7 @@ impl WgpuContext3D {
         }
         if let Some(rect) = &self.scissor_rectangle {
             let current_size = self.current_texture_size.unwrap();
-            if rect.x_min.to_pixels() < 0.0
-                || rect.y_min.to_pixels() < 0.0
-                || rect.x_max.to_pixels() as u32 > current_size.width
-                || rect.y_max.to_pixels() as u32 > current_size.height
-                || rect.x_min == rect.x_max
-                || rect.y_min == rect.y_max
-            {
-                // FIXME - throw an error when Context3D.enableErrorChecking is set
+            if !self.scissor_rectangle_is_valid() {
                 tracing::error!(
                     "Invalid scissor rectangle {:?} for texture size {:?}",
                     rect,
@@ -327,6 +320,29 @@ pub struct VertexBufferWrapper {
 #[derive(Debug)]
 pub struct TextureWrapper {
     texture: wgpu::Texture,
+    streaming_mip_level: Cell<u32>,
+}
+
+impl TextureWrapper {
+    fn update_streaming_mip_level(&self, mip_level: u32) -> bool {
+        if mip_level >= self.streaming_mip_level.get() {
+            return false;
+        }
+        self.streaming_mip_level.set(mip_level);
+        true
+    }
+
+    fn create_view(&self, cube: bool) -> TextureView {
+        let mut view = TextureViewDescriptor {
+            base_mip_level: self.streaming_mip_level.get(),
+            ..Default::default()
+        };
+        if cube {
+            view.dimension = Some(wgpu::TextureViewDimension::Cube);
+            view.array_layer_count = Some(6);
+        }
+        self.texture.create_view(&view)
+    }
 }
 
 impl IndexBuffer for IndexBufferWrapper {}
@@ -354,6 +370,55 @@ pub struct VertexAttributeInfo {
 impl Context3D for WgpuContext3D {
     fn profile(&self) -> Context3DProfile {
         self.profile
+    }
+    fn driver_info(&self) -> String {
+        let adapter = self.descriptors.adapter.get_info();
+        format!("WGPU ({:?}: {})", adapter.backend, adapter.name)
+    }
+    fn max_back_buffer_width(&self) -> u32 {
+        self.descriptors.limits.max_texture_dimension_2d
+    }
+    fn max_back_buffer_height(&self) -> u32 {
+        self.descriptors.limits.max_texture_dimension_2d
+    }
+    fn scissor_rectangle_is_valid(&self) -> bool {
+        let Some(rect) = &self.scissor_rectangle else {
+            return true;
+        };
+        let Some(current_size) = self.current_texture_size else {
+            return false;
+        };
+
+        rect.x_min.to_pixels() >= 0.0
+            && rect.y_min.to_pixels() >= 0.0
+            && (rect.x_max.to_pixels() as u32) <= current_size.width
+            && (rect.y_max.to_pixels() as u32) <= current_size.height
+            && rect.x_min != rect.x_max
+            && rect.y_min != rect.y_max
+    }
+    fn missing_vertex_attribute_data(&mut self) -> bool {
+        if !self.current_pipeline.has_shaders()
+            || self.current_pipeline.has_unbound_required_textures()
+        {
+            return false;
+        }
+
+        match self
+            .current_pipeline
+            .rebuild_pipeline(&self.descriptors, &self.vertex_attributes)
+        {
+            Ok(Some((pipeline, bind_group))) => {
+                self.compiled_pipeline = Some(pipeline);
+                self.bind_group = Some(bind_group);
+                false
+            }
+            Ok(None) => false,
+            Err(naga_agal::Error::MissingVertexAttributeData) => true,
+            Err(error) => {
+                tracing::error!("Failed to compile AGAL shaders during validation: {error:?}");
+                false
+            }
+        }
     }
     fn bitmap_handle(&self) -> BitmapHandle {
         self.front_buffer_raw_texture_handle.clone()
@@ -454,7 +519,10 @@ impl Context3D for WgpuContext3D {
                 | TextureUsages::COPY_DST
                 | TextureUsages::RENDER_ATTACHMENT,
         });
-        Rc::new(TextureWrapper { texture })
+        Rc::new(TextureWrapper {
+            texture,
+            streaming_mip_level: Cell::new(0),
+        })
     }
 
     fn create_texture(
@@ -467,6 +535,10 @@ impl Context3D for WgpuContext3D {
     ) -> Result<Rc<dyn ruffle_render::backend::Texture>, Error> {
         let format = convert_texture_format(format);
 
+        if width == 0 || height == 0 {
+            return Err(Error::Unimplemented("zero-sized Context3D texture".into()));
+        }
+
         // Wgpu doesn't support using this as a render attachment. Hopefully no swfs try
         // to use it as one.
         let render_attachment = if matches!(format, TextureFormat::Bc3RgbaUnorm) {
@@ -475,9 +547,10 @@ impl Context3D for WgpuContext3D {
             TextureUsages::RENDER_ATTACHMENT
         };
 
-        if streaming_levels != 0 {
+        let max_streaming_level = u32::BITS - width.min(height).leading_zeros() - 1;
+        if streaming_levels > max_streaming_level {
             return Err(Error::Unimplemented(
-                format!("streamingLevels={streaming_levels}").into(),
+                format!("invalid streamingLevels={streaming_levels}").into(),
             ));
         }
 
@@ -495,7 +568,10 @@ impl Context3D for WgpuContext3D {
             view_formats: &[format],
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | render_attachment,
         });
-        Ok(Rc::new(TextureWrapper { texture }))
+        Ok(Rc::new(TextureWrapper {
+            texture,
+            streaming_mip_level: Cell::new(streaming_levels),
+        }))
     }
 
     fn create_cube_texture(
@@ -507,11 +583,15 @@ impl Context3D for WgpuContext3D {
     ) -> Result<Rc<dyn ruffle_render::backend::Texture>, Error> {
         let format = convert_texture_format(format);
 
-        if streaming_levels != 0 {
-            tracing::warn!(
-                "createCubeTexture: streaming_levels={} is not yet implemented",
-                streaming_levels,
-            );
+        if size == 0 {
+            return Err(Error::Unimplemented("zero-sized Context3D cube texture".into()));
+        }
+
+        let max_streaming_level = u32::BITS - size.leading_zeros() - 1;
+        if streaming_levels > max_streaming_level {
+            return Err(Error::Unimplemented(
+                format!("invalid streamingLevels={streaming_levels}").into(),
+            ));
         }
 
         let texture = self.descriptors.device.create_texture(&TextureDescriptor {
@@ -533,7 +613,10 @@ impl Context3D for WgpuContext3D {
                 | TextureUsages::COPY_DST
                 | TextureUsages::RENDER_ATTACHMENT,
         });
-        Ok(Rc::new(TextureWrapper { texture }))
+        Ok(Rc::new(TextureWrapper {
+            texture,
+            streaming_mip_level: Cell::new(streaming_levels),
+        }))
     }
 
     fn upload_shaders(
@@ -934,7 +1017,6 @@ impl Context3D for WgpuContext3D {
                             Ok(new_pipeline) => (true, new_pipeline),
                             // Flash skips the draw when the vertex shader reads
                             // an attribute that has no vertex buffer bound.
-                            // TODO throw Error #3611 when Context3D.enableErrorChecking is set
                             Err(naga_agal::Error::MissingVertexAttributeData) => (false, None),
                             Err(e) => {
                                 tracing::error!("Failed to compile AGAL shaders: {e:?}");
@@ -1156,6 +1238,13 @@ impl Context3D for WgpuContext3D {
                         depth_or_array_layers: 1,
                     },
                 );
+
+                if dest.update_streaming_mip_level(mip_level) {
+                    let texture_id: Rc<dyn Context3DTexture> = dest.clone();
+                    self.current_pipeline
+                        .update_texture_views(&texture_id, |cube| dest.create_view(cube));
+                    self.bind_group = None;
+                }
             }
             Context3DCommand::SetTextureAt {
                 sampler,
@@ -1166,14 +1255,8 @@ impl Context3D for WgpuContext3D {
                     let texture_wrapper =
                         <dyn Any>::downcast_ref::<TextureWrapper>(texture.as_ref()).unwrap();
 
-                    let mut view: wgpu::TextureViewDescriptor = Default::default();
-                    if cube {
-                        view.dimension = Some(wgpu::TextureViewDimension::Cube);
-                        view.array_layer_count = Some(6);
-                    }
-
                     Some(BoundTextureData {
-                        view: texture_wrapper.texture.create_view(&view),
+                        view: texture_wrapper.create_view(cube),
                         id: texture,
                         cube,
                     })

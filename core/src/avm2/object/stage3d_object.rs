@@ -67,7 +67,20 @@ impl<'gc> Stage3DObject<'gc> {
                 Ok(context3d) => context3d,
                 Err(err) => {
                     tracing::error!("Failed to create Context3d: {}", err);
-                    // TODO the docs say FP dispatches an "error" event here
+                    self.set_status(context.gc(), Context3DStatus::None);
+                    if !context.stage.movie().is_action_script_3()
+                        && let Some(avm1_stage3d) = self.avm1_object()
+                        && let Some(root_clip) = context.stage.root_clip()
+                    {
+                        let error_text = AvmString::new_utf8(context.gc(), &err.to_string());
+                        crate::avm1::Avm1::run_stack_frame_for_method(
+                            root_clip,
+                            avm1_stage3d,
+                            AvmString::new_utf8(context.gc(), "_dispatchContext3DError"),
+                            &[error_text.into()],
+                            context,
+                        );
+                    }
                     return;
                 }
             };

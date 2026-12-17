@@ -40,6 +40,10 @@ pub enum AgalError {
         token: usize,
         shader_type: ShaderType,
     },
+    InvalidTokenField {
+        field: &'static str,
+        value: u16,
+    },
     InvalidHeader,
     InvalidOpcode {
         value: u32,

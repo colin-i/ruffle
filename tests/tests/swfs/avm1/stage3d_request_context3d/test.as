@@ -172,8 +172,10 @@ _root.onEnterFrame = function() {
         context3D.enableErrorChecking = false;
         context3D.configureBackBuffer(550, 400, 0);
         trace("Context3D profile: " + context3D.profile);
-        trace("Context3D driverInfo: " + context3D.driverInfo);
-        trace("Max back buffer size: " + context3D.maxBackBufferWidth + "x" + context3D.maxBackBufferHeight);
+        trace("Context3D driverInfo is available: " +
+            (context3D.driverInfo != null && context3D.driverInfo.length > 0));
+        trace("Max back buffer size is sufficient: " +
+            (context3D.maxBackBufferWidth >= 550 && context3D.maxBackBufferHeight >= 400));
         trace("Back buffer size: " + context3D.backBufferWidth + "x" + context3D.backBufferHeight);
         var invalidBackBufferCaught = false;
         try {
@@ -1142,6 +1144,29 @@ _root.onEnterFrame = function() {
         context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
         context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Program, vertex binding, and triangle draw: ok");
+        context3D.enableErrorChecking = true;
+        context3D.setScissorRectangle(new flash.geom.Rectangle(200, 200, 10, 10));
+        var invalidScissorCaught = false;
+        try {
+            context3D.drawTriangles(indexBuffer, 0, 1);
+        } catch (error) {
+            invalidScissorCaught = true;
+        }
+        context3D.enableErrorChecking = false;
+        trace("Invalid scissor rejected with error checking: " + invalidScissorCaught);
+        context3D.setScissorRectangle(null);
+        context3D.setVertexBufferAt(2, null);
+        context3D.enableErrorChecking = true;
+        var missingVertexAttributeCaught = false;
+        try {
+            context3D.drawTriangles(indexBuffer, 0, 1);
+        } catch (error) {
+            missingVertexAttributeCaught = true;
+        }
+        context3D.enableErrorChecking = false;
+        context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
+        trace("Missing vertex attribute rejected with error checking: " +
+            missingVertexAttributeCaught);
         var negativeVertexAttributeCaught = false;
         try {
             context3D.setVertexBufferAt(-1, vertexBuffer, 0, "float3");

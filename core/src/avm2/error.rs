@@ -1257,6 +1257,11 @@ pub fn make_agal_upload_error<'gc>(
 ) -> Error<'gc> {
     make_error!(match e {
         AgalError::EmptyProgram => argument_error(activation, error_message!(3615, ""), 3615),
+        AgalError::InvalidTokenField { field, value } => argument_error(
+            activation,
+            format!("AGAL validation failed: invalid {field} value {value}."),
+            0,
+        ),
         AgalError::InvalidHeader => argument_error(activation, error_message!(3612), 3612),
         AgalError::ReadError => argument_error(activation, error_message!(3612), 3612),
         AgalError::InvalidVersion => error(activation, error_message!(3615, "fragment"), 3615),

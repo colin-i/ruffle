@@ -213,10 +213,33 @@ impl CurrentPipeline {
         false
     }
 
+    pub fn has_shaders(&self) -> bool {
+        self.shaders.is_some()
+    }
+
     pub fn update_texture_at(&mut self, index: usize, texture: Option<BoundTextureData>) {
         // FIXME - determine if the texture actually changed
         self.dirty.set(true);
         self.bound_textures[index] = texture;
+    }
+
+    pub fn update_texture_views(
+        &mut self,
+        texture: &Rc<dyn Texture>,
+        mut create_view: impl FnMut(bool) -> TextureView,
+    ) {
+        for index in 0..self.bound_textures.len() {
+            let Some(bound_texture) = &mut self.bound_textures[index] else {
+                continue;
+            };
+            if std::ptr::eq(
+                Rc::as_ptr(&bound_texture.id) as *const (),
+                Rc::as_ptr(texture) as *const (),
+            ) {
+                bound_texture.view = create_view(bound_texture.cube);
+                self.dirty.set(true);
+            }
+        }
     }
 
     pub fn remove_texture(&mut self, texture: &Rc<dyn Texture>) {
