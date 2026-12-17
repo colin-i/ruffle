@@ -37,19 +37,25 @@ try {
 }
 trace("Invalid matching profile entry rejected: " + invalidMatchingProfileCaught);
 
+var context3DCreateCount = 0;
 stage3d.onContext3DCreate = function() {
-    trace("onContext3DCreate fired: " + (this == stage3d && this.context3D != null));
+    context3DCreateCount++;
+    if (context3DCreateCount == 1) {
+        trace("onContext3DCreate fired: " + (this == stage3d && this.context3D != null));
+    }
 };
 stage3d.requestContext3DMatchingProfiles(new Array("baselineConstrained", "baseline"));
 var disposeOnNextFrame = false;
 var stage3DTestStarted = false;
+var disposePhase = 0;
 var context3DForDispose;
+var context3DForExplicitDispose;
 var textureForDispose;
 var programForDispose;
 _root.onEnterFrame = function() {
     if (disposeOnNextFrame) {
-        context3DForDispose.dispose(false);
-        trace("Context3D dispose clears Stage3D context: " + (stage3d.context3D == null));
+        context3DForDispose.dispose();
+        trace("Default Context3D dispose requests recreation: " + (stage3d.context3D == null));
         var disposedContextCallCaught = false;
         try {
             context3DForDispose.clear();
@@ -71,13 +77,61 @@ _root.onEnterFrame = function() {
             disposedProgramUseCaught = true;
         }
         trace("Program3D use after Context3D dispose rejected: " + disposedProgramUseCaught);
-        _root.onEnterFrame = null;
+        disposeOnNextFrame = false;
+        disposePhase = 1;
         return undefined;
     }
 
     var context3D = Stage.stage3Ds[0].context3D;
     if (context3D != null) {
         if (stage3DTestStarted) {
+            if (disposePhase == 1 && context3D != context3DForDispose) {
+                trace("Default dispose recreated Context3D: " + (context3DCreateCount == 2));
+                var recreatedContextUsable = false;
+                try {
+                    context3D.configureBackBuffer(550, 400, 0);
+                    context3D.clear();
+                    context3D.present();
+                    recreatedContextUsable = true;
+                } catch (error) {
+                    recreatedContextUsable = false;
+                }
+                trace("Context3D recreated by dispose() is usable: " + recreatedContextUsable);
+
+                context3DForExplicitDispose = context3D;
+                context3D.dispose(true);
+                trace("dispose(true) requests recreation: " + (stage3d.context3D == null));
+                var explicitDisposedContextCallCaught = false;
+                try {
+                    context3DForExplicitDispose.clear();
+                } catch (error) {
+                    explicitDisposedContextCallCaught = true;
+                }
+                trace("Context3D disposed with true rejects calls: " +
+                    explicitDisposedContextCallCaught);
+                disposePhase = 2;
+                return undefined;
+            }
+            if (disposePhase == 2 &&
+                    context3D != context3DForDispose &&
+                    context3D != context3DForExplicitDispose) {
+                trace("dispose(true) created a fresh Context3D: " + (context3DCreateCount == 3));
+                var explicitlyRecreatedContextUsable = false;
+                try {
+                    context3D.configureBackBuffer(550, 400, 0);
+                    context3D.clear();
+                    context3D.present();
+                    explicitlyRecreatedContextUsable = true;
+                } catch (error) {
+                    explicitlyRecreatedContextUsable = false;
+                }
+                trace("Context3D recreated by dispose(true) is usable: " +
+                    explicitlyRecreatedContextUsable);
+                context3D.dispose(false);
+                trace("Final dispose(false) clears Stage3D context: " +
+                    (stage3d.context3D == null));
+                _root.onEnterFrame = null;
+            }
             return undefined;
         }
         stage3DTestStarted = true;

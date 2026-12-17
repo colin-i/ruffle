@@ -132,7 +132,14 @@ Draw without clear rejected: true
 Async 2D textureReady event: true
 Async cube textureReady event: true
 Failed async uploads do not dispatch textureReady: true
-Context3D dispose clears Stage3D context: true
+Default Context3D dispose requests recreation: true
 Old Context3D rejects calls after dispose: true
 Texture use after Context3D dispose rejected: true
 Program3D use after Context3D dispose rejected: true
+Default dispose recreated Context3D: true
+Context3D recreated by dispose() is usable: true
+dispose(true) requests recreation: true
+Context3D disposed with true rejects calls: true
+dispose(true) created a fresh Context3D: true
+Context3D recreated by dispose(true) is usable: true
+Final dispose(false) clears Stage3D context: true
