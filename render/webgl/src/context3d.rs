@@ -1,5 +1,6 @@
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
 
+use wasm_bindgen::JsCast;
 use naga_agal::AgalError;
 use ruffle_render::{
     backend::{
@@ -9,7 +10,7 @@ use ruffle_render::{
     bitmap::BitmapHandle,
     error::Error,
 };
-use web_sys::{WebGlFramebuffer, WebGlRenderingContext as Gl, WebGlTexture};
+use web_sys::{WebGlBuffer, WebGlFramebuffer, WebGlRenderingContext as Gl, WebGlTexture};
 
 use crate::RegistryData;
 
@@ -51,10 +52,39 @@ impl Texture for WebGlTextureResource {
     }
 }
 
-struct WebGlIndexBuffer;
+struct WebGlIndexBuffer {
+    gl: Gl,
+    buffer: Option<WebGlBuffer>,
+    num_indices: u32,
+    size_bytes: usize,
+}
+
+impl Drop for WebGlIndexBuffer {
+    fn drop(&mut self) {
+        if let Some(buffer) = &self.buffer {
+            self.gl.delete_buffer(Some(buffer));
+        }
+    }
+}
+
 impl IndexBuffer for WebGlIndexBuffer {}
 
-struct WebGlVertexBuffer;
+struct WebGlVertexBuffer {
+    gl: Gl,
+    buffer: Option<WebGlBuffer>,
+    num_vertices: u32,
+    data_32_per_vertex: u8,
+    size_bytes: usize,
+}
+
+impl Drop for WebGlVertexBuffer {
+    fn drop(&mut self) {
+        if let Some(buffer) = &self.buffer {
+            self.gl.delete_buffer(Some(buffer));
+        }
+    }
+}
+
 impl VertexBuffer for WebGlVertexBuffer {}
 
 struct WebGlShaderModule;
@@ -257,11 +287,22 @@ impl Context3D for WebGlContext3D {
     }
 
     fn disposed_index_buffer_handle(&self) -> Box<dyn IndexBuffer> {
-        Box::new(WebGlIndexBuffer)
+        Box::new(WebGlIndexBuffer {
+            gl: self.gl.clone(),
+            buffer: None,
+            num_indices: 0,
+            size_bytes: 0,
+        })
     }
 
     fn disposed_vertex_buffer_handle(&self) -> Rc<dyn VertexBuffer> {
-        Rc::new(WebGlVertexBuffer)
+        Rc::new(WebGlVertexBuffer {
+            gl: self.gl.clone(),
+            buffer: None,
+            num_vertices: 0,
+            data_32_per_vertex: 0,
+            size_bytes: 0,
+        })
     }
 
     fn disposed_texture_handle(&self) -> Rc<dyn Texture> {
@@ -275,19 +316,100 @@ impl Context3D for WebGlContext3D {
 
     fn create_index_buffer(
         &mut self,
-        _usage: BufferUsage,
-        _num_indices: u32,
+        usage: BufferUsage,
+        num_indices: u32,
     ) -> Box<dyn IndexBuffer> {
-        Box::new(WebGlIndexBuffer)
+        let mut buffer = self.gl.create_buffer();
+        let size_bytes = (num_indices as usize).checked_mul(std::mem::size_of::<u16>());
+        let mut allocation_failed = false;
+        if let (Some(gl_buffer), Some(size_bytes)) = (&buffer, size_bytes) {
+            if let Ok(size) = i32::try_from(size_bytes) {
+                let previous_array_buffer = self
+                    .gl
+                    .get_parameter(Gl::ARRAY_BUFFER_BINDING)
+                    .ok()
+                    .and_then(|value| value.dyn_into::<WebGlBuffer>().ok());
+                self.gl.bind_buffer(Gl::ARRAY_BUFFER, Some(gl_buffer));
+                self.gl.buffer_data_with_i32(
+                    Gl::ARRAY_BUFFER,
+                    size,
+                    match usage {
+                        BufferUsage::StaticDraw => Gl::STATIC_DRAW,
+                        BufferUsage::DynamicDraw => Gl::DYNAMIC_DRAW,
+                    },
+                );
+                self.gl
+                    .bind_buffer(Gl::ARRAY_BUFFER, previous_array_buffer.as_ref());
+            } else {
+                log::error!("Stage3D index buffer exceeds the WebGL size limit");
+                self.gl.delete_buffer(Some(gl_buffer));
+                allocation_failed = true;
+            }
+        } else {
+            log::error!("WebGL could not create Stage3D index buffer");
+            allocation_failed = true;
+        }
+        if allocation_failed {
+            buffer = None;
+        }
+
+        Box::new(WebGlIndexBuffer {
+            gl: self.gl.clone(),
+            buffer,
+            num_indices,
+            size_bytes: size_bytes.unwrap_or(0),
+        })
     }
 
     fn create_vertex_buffer(
         &mut self,
-        _usage: BufferUsage,
-        _num_vertices: u32,
-        _data_32_per_vertex: u8,
+        usage: BufferUsage,
+        num_vertices: u32,
+        data_32_per_vertex: u8,
     ) -> Rc<dyn VertexBuffer> {
-        Rc::new(WebGlVertexBuffer)
+        let mut buffer = self.gl.create_buffer();
+        let size_bytes = (num_vertices as usize)
+            .checked_mul(data_32_per_vertex as usize)
+            .and_then(|size| size.checked_mul(std::mem::size_of::<f32>()));
+        let mut allocation_failed = false;
+        if let (Some(gl_buffer), Some(size_bytes)) = (&buffer, size_bytes) {
+            if let Ok(size) = i32::try_from(size_bytes) {
+                let previous_array_buffer = self
+                    .gl
+                    .get_parameter(Gl::ARRAY_BUFFER_BINDING)
+                    .ok()
+                    .and_then(|value| value.dyn_into::<WebGlBuffer>().ok());
+                self.gl.bind_buffer(Gl::ARRAY_BUFFER, Some(gl_buffer));
+                self.gl.buffer_data_with_i32(
+                    Gl::ARRAY_BUFFER,
+                    size,
+                    match usage {
+                        BufferUsage::StaticDraw => Gl::STATIC_DRAW,
+                        BufferUsage::DynamicDraw => Gl::DYNAMIC_DRAW,
+                    },
+                );
+                self.gl
+                    .bind_buffer(Gl::ARRAY_BUFFER, previous_array_buffer.as_ref());
+            } else {
+                log::error!("Stage3D vertex buffer exceeds the WebGL size limit");
+                self.gl.delete_buffer(Some(gl_buffer));
+                allocation_failed = true;
+            }
+        } else {
+            log::error!("WebGL could not create Stage3D vertex buffer");
+            allocation_failed = true;
+        }
+        if allocation_failed {
+            buffer = None;
+        }
+
+        Rc::new(WebGlVertexBuffer {
+            gl: self.gl.clone(),
+            buffer,
+            num_vertices,
+            data_32_per_vertex,
+            size_bytes: size_bytes.unwrap_or(0),
+        })
     }
 
     fn create_texture(
@@ -363,6 +485,84 @@ impl Context3D for WebGlContext3D {
                     self.gl.clear(clear_mask);
                     self.buffers_cleared = true;
                 }
+            }
+            Context3DCommand::UploadToIndexBuffer {
+                buffer,
+                start_offset,
+                data,
+            } => {
+                if data.is_empty() {
+                    return;
+                }
+                let buffer: &mut WebGlIndexBuffer =
+                    <dyn Any>::downcast_mut(buffer).expect("WebGL Context3D received a foreign index buffer");
+                let Some(gl_buffer) = &buffer.buffer else {
+                    log::warn!("Ignoring upload to disposed WebGL index buffer");
+                    return;
+                };
+                let Some(byte_offset) = start_offset.checked_mul(std::mem::size_of::<u16>()) else {
+                    log::warn!("Ignoring WebGL index upload with an oversized offset");
+                    return;
+                };
+                if byte_offset > buffer.size_bytes || data.len() > buffer.size_bytes - byte_offset {
+                    log::warn!("Ignoring out-of-range WebGL index buffer upload");
+                    return;
+                }
+                let Ok(byte_offset) = i32::try_from(byte_offset) else {
+                    log::warn!("Ignoring WebGL index upload with an oversized offset");
+                    return;
+                };
+                let previous_array_buffer = self
+                    .gl
+                    .get_parameter(Gl::ARRAY_BUFFER_BINDING)
+                    .ok()
+                    .and_then(|value| value.dyn_into::<WebGlBuffer>().ok());
+                self.gl.bind_buffer(Gl::ARRAY_BUFFER, Some(gl_buffer));
+                self.gl.buffer_sub_data_with_i32_and_u8_array(Gl::ARRAY_BUFFER, byte_offset, data);
+                self.gl
+                    .bind_buffer(Gl::ARRAY_BUFFER, previous_array_buffer.as_ref());
+            }
+            Context3DCommand::UploadToVertexBuffer {
+                buffer,
+                start_vertex,
+                data32_per_vertex,
+                data,
+            } => {
+                if data.is_empty() {
+                    return;
+                }
+                let buffer: Rc<WebGlVertexBuffer> = Rc::<dyn Any>::downcast(buffer.clone())
+                    .expect("WebGL Context3D received a foreign vertex buffer");
+                let Some(gl_buffer) = &buffer.buffer else {
+                    log::warn!("Ignoring upload to disposed WebGL vertex buffer");
+                    return;
+                };
+                if data32_per_vertex != buffer.data_32_per_vertex {
+                    log::warn!("Ignoring WebGL vertex upload with mismatched data32PerVertex");
+                    return;
+                }
+                let byte_stride = (data32_per_vertex as usize) * std::mem::size_of::<f32>();
+                let Some(byte_offset) = start_vertex.checked_mul(byte_stride) else {
+                    log::warn!("Ignoring WebGL vertex upload with an oversized offset");
+                    return;
+                };
+                if byte_offset > buffer.size_bytes || data.len() > buffer.size_bytes - byte_offset {
+                    log::warn!("Ignoring out-of-range WebGL vertex buffer upload");
+                    return;
+                }
+                let Ok(byte_offset) = i32::try_from(byte_offset) else {
+                    log::warn!("Ignoring WebGL vertex upload with an oversized offset");
+                    return;
+                };
+                let previous_array_buffer = self
+                    .gl
+                    .get_parameter(Gl::ARRAY_BUFFER_BINDING)
+                    .ok()
+                    .and_then(|value| value.dyn_into::<WebGlBuffer>().ok());
+                self.gl.bind_buffer(Gl::ARRAY_BUFFER, Some(gl_buffer));
+                self.gl.buffer_sub_data_with_i32_and_u8_array(Gl::ARRAY_BUFFER, byte_offset, data);
+                self.gl
+                    .bind_buffer(Gl::ARRAY_BUFFER, previous_array_buffer.as_ref());
             }
             _ => log::warn!("WebGL Context3D command is not implemented yet"),
         }

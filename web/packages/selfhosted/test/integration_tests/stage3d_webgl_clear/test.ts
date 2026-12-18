@@ -6,8 +6,8 @@ import {
 } from "../../utils.js";
 import { expect } from "chai";
 
-describe("WebGL Stage3D clear", () => {
-    it("creates a context and presents the cleared back buffer", async () => {
+describe("WebGL Stage3D buffers", () => {
+    it("uploads vertex and index data and presents the cleared back buffer", async () => {
         await openTest(browser, "integration_tests/stage3d_webgl_clear");
         await browser.execute(() => {
             // Keep the WebGL drawing buffer available for the pixel assertion below.
@@ -21,8 +21,29 @@ describe("WebGL Stage3D clear", () => {
                 if (contextId === "webgl" || contextId === "webgl2") {
                     options = { ...options, preserveDrawingBuffer: true };
                 }
-                return originalGetContext.call(this, contextId, options);
+                const context = originalGetContext.call(this, contextId, options);
+                if ((contextId === "webgl" || contextId === "webgl2") && context) {
+                    const gl = context as any;
+                    if (gl.__stage3dUploadHookInstalled) {
+                        return context;
+                    }
+                    gl.__stage3dUploadHookInstalled = true;
+                    const originalBufferSubData = gl.bufferSubData.bind(gl);
+                    gl.bufferSubData = function (target: number, offset: number, data: any) {
+                        if (target === 0x8892) {
+                            (window as any).__stage3dBufferUploads.push({
+                                target,
+                                offset,
+                                byteLength: data.byteLength,
+                            });
+                        }
+                        return originalBufferSubData(target, offset, data);
+                    };
+                }
+                return context;
             };
+
+            (window as any).__stage3dBufferUploads = [];
 
             window.RufflePlayer ??= {};
             window.RufflePlayer.config = {
@@ -35,6 +56,7 @@ describe("WebGL Stage3D clear", () => {
         const player = await browser.$("<ruffle-object>").getElement();
         await playAndMonitor(browser, player, [
             "object",
+            "Stage3D vertex and index buffer uploads completed",
             "Stage3D clear and present completed",
         ]);
 
@@ -60,6 +82,10 @@ describe("WebGL Stage3D clear", () => {
             return [...pixel];
         }, canvas);
         expect(pixel).to.deep.equal([0, 0, 255, 255]);
+
+        const uploads = await browser.execute(() => (window as any).__stage3dBufferUploads);
+        expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 36 });
+        expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 6 });
 
         assertNoMoreTraceOutput(browser, player);
     });
