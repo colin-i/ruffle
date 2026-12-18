@@ -310,6 +310,17 @@ impl CurrentPipeline {
             return Ok(None);
         }
 
+        if self
+            .shaders
+            .as_ref()
+            .is_some_and(|shaders| shaders.writes_fragment_depth())
+            && !self.has_depth_texture
+        {
+            return Err(naga_agal::Error::Unimplemented(
+                "AGAL fragment depth output requires a depth buffer".to_string(),
+            ));
+        }
+
         let bind_group_label = create_debug_label!("Bind group");
 
         let wgpu_samplers = self.sampler_configs.map(|sampler| {

@@ -25,6 +25,18 @@ pub enum VertexAttributeFormat {
 #[derive(Debug)]
 pub enum AgalError {
     EmptyProgram,
+    DepthOutputIndexOutOfBounds {
+        index: u16,
+        token: usize,
+        shader_type: ShaderType,
+    },
+    DepthOutputOnlyFragment {
+        shader_type: ShaderType,
+    },
+    DepthOutputInvalidWriteMask {
+        token: usize,
+        shader_type: ShaderType,
+    },
     FragmentRegisterAsSource {
         operand: u8,
         token: usize,
@@ -42,7 +54,7 @@ pub enum AgalError {
     },
     InvalidTokenField {
         field: &'static str,
-        value: u16,
+        value: u64,
     },
     InvalidHeader,
     InvalidOpcode {
@@ -72,10 +84,6 @@ pub enum AgalError {
         shader_type: ShaderType,
     },
     WriteConstantRegister {
-        token: usize,
-        shader_type: ShaderType,
-    },
-    WriteFragmentRegister {
         token: usize,
         shader_type: ShaderType,
     },

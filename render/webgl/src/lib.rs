@@ -34,6 +34,8 @@ use web_sys::{
     WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, WebglDebugRendererInfo,
 };
 
+mod context3d;
+
 #[derive(Error, Debug)]
 pub enum Error {
     #[error("Couldn't create GL context")]
@@ -792,6 +794,9 @@ impl WebGlRenderBackend {
         self.mult_color = None;
         self.add_color = None;
 
+        // Context3D may have left its own framebuffer bound after present().
+        self.gl.bind_framebuffer(Gl::FRAMEBUFFER, None);
+
         // Bind to MSAA render buffer if using MSAA.
         if let Some(msaa_buffers) = &self.msaa_buffers {
             let gl = &self.gl;
@@ -1161,9 +1166,12 @@ impl RenderBackend for WebGlRenderBackend {
 
     fn create_context3d(
         &mut self,
-        _profile: Context3DProfile,
+        profile: Context3DProfile,
     ) -> Result<Box<dyn Context3D>, BitmapError> {
-        Err(BitmapError::Unimplemented("createContext3D".into()))
+        Ok(Box::new(context3d::WebGlContext3D::new(
+            self.gl.clone(),
+            profile,
+        )?))
     }
 
     fn debug_info(&self) -> Cow<'static, str> {
@@ -1514,8 +1522,10 @@ impl CommandHandler for WebGlRenderBackend {
         }
     }
 
-    fn render_stage3d(&mut self, _bitmap: BitmapHandle, _transform: Transform) {
-        panic!("Stage3D should not have been created on WebGL backend")
+    fn render_stage3d(&mut self, bitmap: BitmapHandle, transform: Transform) {
+        let texture = as_registry_data(&bitmap);
+        let region = PixelRegion::for_region(0, 0, texture.width, texture.height);
+        self.render_bitmap(bitmap, transform, true, PixelSnapping::Never, region);
     }
 
     fn draw_rect(&mut self, color: Color, matrix: Matrix) {

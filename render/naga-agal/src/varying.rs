@@ -116,6 +116,12 @@ impl NagaBuilder<'_> {
         let dest_load = self.evaluate_expr(Expression::Load { pointer: self.dest });
         let mut components = vec![Some(dest_load)];
 
+        if let Some(depth_pointer) = self.fragment_depth_dest {
+            components.push(Some(self.evaluate_expr(Expression::Load {
+                pointer: depth_pointer,
+            })));
+        }
+
         // If the vertex shader wrote to any varying registers, we need to
         // return them as well.
         if let ShaderType::Vertex = self.shader_config.shader_type {

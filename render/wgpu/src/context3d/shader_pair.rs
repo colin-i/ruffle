@@ -49,6 +49,10 @@ impl ShaderPairAgal {
         &self.fragment_sampler_configs
     }
 
+    pub fn writes_fragment_depth(&self) -> bool {
+        self.fragment_shader.writes_fragment_depth()
+    }
+
     pub fn compile(
         &self,
         descriptors: &Descriptors,
