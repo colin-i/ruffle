@@ -15,6 +15,7 @@ workspace = true
 js-sys = { workspace = true }
 log = { workspace = true }
 ruffle_web_common = { path = "../../web/common" }
+naga-agal = { path = "../naga-agal" }
 ruffle_render = { path = "..", features = ["tessellator", "web"] }
 wasm-bindgen = { workspace = true }
 bytemuck = { workspace = true, features = ["derive"] }

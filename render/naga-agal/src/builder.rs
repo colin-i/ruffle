@@ -52,6 +52,7 @@ pub(crate) struct NagaBuilder<'a> {
     // This is needed because an AGAL shader can write to the output register
     // multiple times.
     pub(crate) dest: Handle<Expression>,
+    pub(crate) fragment_depth_dest: Option<Handle<Expression>>,
 
     pub(crate) shader_config: ShaderConfig<'a>,
 
@@ -246,6 +247,7 @@ pub struct ShaderConfig<'a> {
     pub shader_type: ShaderType,
     pub vertex_attributes: &'a [Option<VertexAttributeFormat>; 8],
     pub version: AgalVersion,
+    pub writes_fragment_depth: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -258,6 +260,47 @@ pub struct ParsedBytecode {
     version: AgalVersion,
     shader_type: ShaderType,
     operations: Vec<(Opcode, DestField, SourceField, Source2)>,
+    writes_fragment_depth: bool,
+}
+
+impl ParsedBytecode {
+    pub fn writes_fragment_depth(&self) -> bool {
+        self.writes_fragment_depth
+    }
+}
+
+fn validate_register_index(
+    register_type: &RegisterType,
+    index: u16,
+    version: AgalVersion,
+    shader_type: ShaderType,
+    field: &'static str,
+) -> Result<(), AgalError> {
+    let limit = match register_type {
+        RegisterType::Attribute => MAX_VERTEX_ATTRIBUTES,
+        RegisterType::Constant => match shader_type {
+            ShaderType::Vertex => VERTEX_PROGRAM_CONSTANTS as usize,
+            ShaderType::Fragment => FRAGMENT_PROGRAM_CONSTANTS as usize,
+        },
+        RegisterType::Temporary => match version {
+            AgalVersion::Agal1 => 8,
+            AgalVersion::Agal2 => 26,
+        },
+        RegisterType::Output | RegisterType::FragmentRegister => 1,
+        RegisterType::Varying => match version {
+            AgalVersion::Agal1 => 8,
+            AgalVersion::Agal2 => 10,
+        },
+        RegisterType::Sampler => MAX_TEXTURES,
+    };
+
+    if index as usize >= limit {
+        return Err(AgalError::InvalidTokenField {
+            field,
+            value: index as u64,
+        });
+    }
+    Ok(())
 }
 
 impl<'a> NagaBuilder<'a> {
@@ -334,8 +377,36 @@ impl<'a> NagaBuilder<'a> {
             );
 
             if has_dest {
+                if matches!(dest.register_type, RegisterType::FragmentRegister) {
+                    if !matches!(shader_type, ShaderType::Fragment) {
+                        return Err(AgalError::DepthOutputOnlyFragment { shader_type });
+                    }
+                    if !matches!(version, AgalVersion::Agal2) || dest.reg_num != 0 {
+                        return Err(AgalError::DepthOutputIndexOutOfBounds {
+                            index: dest.reg_num,
+                            token: token_index,
+                            shader_type,
+                        });
+                    }
+                    if dest.write_mask.bits() != Mask::X.bits() {
+                        return Err(AgalError::DepthOutputInvalidWriteMask {
+                            token: token_index,
+                            shader_type,
+                        });
+                    }
+                }
+                validate_register_index(
+                    &dest.register_type,
+                    dest.reg_num,
+                    version,
+                    shader_type,
+                    "destination register index",
+                )?;
                 match dest.register_type {
-                    RegisterType::Output | RegisterType::Varying | RegisterType::Temporary => {}
+                    RegisterType::Output
+                    | RegisterType::Varying
+                    | RegisterType::Temporary
+                    | RegisterType::FragmentRegister => {}
                     RegisterType::Constant => {
                         return Err(AgalError::WriteConstantRegister {
                             token: token_index,
@@ -354,18 +425,22 @@ impl<'a> NagaBuilder<'a> {
                             shader_type,
                         });
                     }
-                    RegisterType::FragmentRegister => {
-                        return Err(AgalError::WriteFragmentRegister {
-                            token: token_index,
-                            shader_type,
-                        });
-                    }
                 }
             }
 
             let has_sources = !matches!(opcode, Opcode::Els | Opcode::Eif);
 
             if has_sources {
+                if matches!(opcode, Opcode::Kil)
+                    && ![SWIZZLE_XXXX, SWIZZLE_YYYY, SWIZZLE_ZZZZ, SWIZZLE_WWWW]
+                        .contains(&source1.swizzle)
+                {
+                    return Err(AgalError::InvalidTokenField {
+                        field: "kil source swizzle",
+                        value: source1.swizzle as u64,
+                    });
+                }
+
                 let sources: &[(&SourceField, u8)] = match &source2 {
                     Source2::SourceField(s2) if !matches!(opcode, Opcode::Kil) => {
                         &[(&source1, 1), (s2, 2)]
@@ -374,6 +449,13 @@ impl<'a> NagaBuilder<'a> {
                 };
 
                 for &(source, operand) in sources {
+                    validate_register_index(
+                        &source.register_type,
+                        source.reg_num,
+                        version,
+                        shader_type,
+                        "source register index",
+                    )?;
                     match source.register_type {
                         RegisterType::Attribute
                         | RegisterType::Constant
@@ -420,6 +502,16 @@ impl<'a> NagaBuilder<'a> {
                         }
                     }
                 }
+
+                if let Source2::Sampler(sampler) = &source2 {
+                    validate_register_index(
+                        &RegisterType::Sampler,
+                        sampler.reg_num,
+                        version,
+                        shader_type,
+                        "sampler register index",
+                    )?;
+                }
             }
 
             operations.push((opcode, dest, source1, source2))
@@ -428,6 +520,9 @@ impl<'a> NagaBuilder<'a> {
         Ok(ParsedBytecode {
             version,
             shader_type,
+            writes_fragment_depth: operations.iter().any(|(_, dest, _, _)| {
+                matches!(dest.register_type, RegisterType::FragmentRegister)
+            }),
             operations,
         })
     }
@@ -476,6 +571,7 @@ impl<'a> NagaBuilder<'a> {
             shader_type: parsed.shader_type,
             vertex_attributes,
             version: parsed.version,
+            writes_fragment_depth: parsed.writes_fragment_depth,
         });
 
         for (opcode, dest, source1, source2) in &parsed.operations {
@@ -613,19 +709,34 @@ impl<'a> NagaBuilder<'a> {
             ShaderType::Fragment => Type {
                 name: None,
                 inner: TypeInner::Struct {
-                    members: vec![StructMember {
-                        name: None,
-                        ty: vec4f,
-                        binding: Some(Binding::Location {
-                            location: 0,
-                            interpolation: None,
-                            sampling: None,
-                            blend_src: None,
-                            per_primitive: false,
-                        }),
-                        offset: 0,
-                    }],
-                    span: 16,
+                    members: {
+                        let mut members = vec![StructMember {
+                            name: None,
+                            ty: vec4f,
+                            binding: Some(Binding::Location {
+                                location: 0,
+                                interpolation: None,
+                                sampling: None,
+                                blend_src: None,
+                                per_primitive: false,
+                            }),
+                            offset: 0,
+                        }];
+                        if shader_config.writes_fragment_depth {
+                            members.push(StructMember {
+                                name: None,
+                                ty: f32_type,
+                                binding: Some(Binding::BuiltIn(BuiltIn::FragDepth)),
+                                offset: 16,
+                            });
+                        }
+                        members
+                    },
+                    span: if shader_config.writes_fragment_depth {
+                        20
+                    } else {
+                        16
+                    },
                 },
             },
         };
@@ -665,6 +776,26 @@ impl<'a> NagaBuilder<'a> {
             Expression::LocalVariable(output_temp_handle),
             Span::UNDEFINED,
         );
+
+        let fragment_depth_dest = if shader_config.writes_fragment_depth {
+            let init = module
+                .global_expressions
+                .append(Expression::Literal(Literal::F32(1.0)), Span::UNDEFINED);
+            let local = func.local_variables.append(
+                LocalVariable {
+                    name: Some("fragment_depth".to_string()),
+                    ty: f32_type,
+                    init: Some(init),
+                },
+                Span::UNDEFINED,
+            );
+            Some(
+                func.expressions
+                    .append(Expression::LocalVariable(local), Span::UNDEFINED),
+            )
+        } else {
+            None
+        };
 
         let binding_num = match shader_config.shader_type {
             ShaderType::Vertex => 0,
@@ -717,6 +848,7 @@ impl<'a> NagaBuilder<'a> {
             module,
             func,
             dest,
+            fragment_depth_dest,
             shader_config,
             vertex_input_expressions: vec![],
             varying_registers: Default::default(),
@@ -1062,6 +1194,31 @@ impl<'a> NagaBuilder<'a> {
     }
 
     fn emit_dest_store(&mut self, dest: &DestField, expr: Handle<Expression>) -> Result<()> {
+        if matches!(dest.register_type, RegisterType::FragmentRegister) {
+            let pointer = self.fragment_depth_dest.ok_or_else(|| {
+                Error::Unimplemented("Fragment depth output was not configured".to_string())
+            })?;
+            let source = if matches!(
+                self.func.expressions[expr],
+                Expression::Math {
+                    fun: MathFunction::Dot,
+                    ..
+                }
+            ) {
+                expr
+            } else {
+                self.evaluate_expr(Expression::AccessIndex {
+                    base: expr,
+                    index: 0,
+                })
+            };
+            self.push_statement(Statement::Store {
+                pointer,
+                value: source,
+            });
+            return Ok(());
+        }
+
         let base_expr = match dest.register_type {
             RegisterType::Output => self.dest,
             RegisterType::Varying => self.get_varying_pointer(dest.reg_num),
@@ -1269,9 +1426,6 @@ impl<'a> NagaBuilder<'a> {
                 let sampler_field = source2.assert_sampler();
 
                 let texture_id = sampler_field.reg_num;
-                if sampler_field.reg_type != RegisterType::Sampler {
-                    panic!("Invalid sample register type {sampler_field:?}");
-                }
 
                 let coord = self.emit_source_field_load(source1, false)?;
                 let coord = match sampler_field.dimension {
@@ -1304,14 +1458,24 @@ impl<'a> NagaBuilder<'a> {
                 };
 
                 let texture_binding = self.emit_texture_load(texture_id, sampler_field.dimension);
+                let level = if sampler_field.texture_lod_bias == 0 {
+                    naga::SampleLevel::Auto
+                } else {
+                    let bias = self.func.expressions.append(
+                        Expression::Literal(Literal::F32(
+                            sampler_field.texture_lod_bias as f32 / 8.0,
+                        )),
+                        Span::UNDEFINED,
+                    );
+                    naga::SampleLevel::Bias(bias)
+                };
                 let tex = self.evaluate_expr(Expression::ImageSample {
                     image: texture_binding.texture_global_var,
                     sampler: texture_binding.sampler_global_var,
                     coordinate: coord,
                     array_index: None,
                     offset: None,
-                    // FIXME - get this from 'LOD_bias' in the sampler field
-                    level: naga::SampleLevel::Auto,
+                    level,
                     depth_ref: None,
                     gather: None,
                     clamp_to_edge: false,
@@ -1695,15 +1859,6 @@ impl<'a> NagaBuilder<'a> {
                 self.emit_dest_store(dest, derivative)?;
             }
             Opcode::Kil => {
-                if ![SWIZZLE_XXXX, SWIZZLE_YYYY, SWIZZLE_ZZZZ, SWIZZLE_WWWW]
-                    .contains(&source1.swizzle)
-                {
-                    panic!(
-                        "Kil op with source swizzle involving multiple distinct components: {:?}",
-                        source1.swizzle
-                    );
-                }
-
                 let source = self.emit_source_field_load(source1, false)?;
 
                 // Grab single scalar component of source.

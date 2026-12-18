@@ -34,6 +34,8 @@ use web_sys::{
     WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, WebglDebugRendererInfo,
 };
 
+mod context3d;
+
 #[derive(Error, Debug)]
 pub enum Error {
     #[error("Couldn't create GL context")]
@@ -792,6 +794,9 @@ impl WebGlRenderBackend {
         self.mult_color = None;
         self.add_color = None;
 
+        // Context3D may have left its own framebuffer bound after present().
+        self.gl.bind_framebuffer(Gl::FRAMEBUFFER, None);
+
         // Bind to MSAA render buffer if using MSAA.
         if let Some(msaa_buffers) = &self.msaa_buffers {
             let gl = &self.gl;
@@ -1161,9 +1166,12 @@ impl RenderBackend for WebGlRenderBackend {
 
     fn create_context3d(
         &mut self,
-        _profile: Context3DProfile,
+        profile: Context3DProfile,
     ) -> Result<Box<dyn Context3D>, BitmapError> {
-        Err(BitmapError::Unimplemented("createContext3D".into()))
+        Ok(Box::new(context3d::WebGlContext3D::new(
+            self.gl.clone(),
+            profile,
+        )?))
     }
 
     fn debug_info(&self) -> Cow<'static, str> {
@@ -1310,7 +1318,42 @@ impl CommandHandler for WebGlRenderBackend {
         let mult_color = transform.color_transform.mult_rgba_normalized();
         let add_color = transform.color_transform.add_rgba_normalized();
 
+        // Context3D shares the GL context; restore the renderer-owned quad VAO
+        // and its buffers before drawing.
         self.bind_vertex_array(Some(&draw.vao));
+        self.gl
+            .bind_buffer(Gl::ARRAY_BUFFER, Some(&draw.vertex_buffer.buffer));
+        self.gl.vertex_attrib_pointer_with_i32(
+            self.bitmap_program.vertex_position_location,
+            2,
+            Gl::FLOAT,
+            false,
+            12,
+            0,
+        );
+        self.gl
+            .enable_vertex_attrib_array(self.bitmap_program.vertex_position_location);
+        if self.bitmap_program.vertex_color_location != 0xffff_ffff {
+            self.gl.vertex_attrib_pointer_with_i32(
+                self.bitmap_program.vertex_color_location,
+                4,
+                Gl::UNSIGNED_BYTE,
+                true,
+                12,
+                8,
+            );
+            self.gl
+                .enable_vertex_attrib_array(self.bitmap_program.vertex_color_location);
+        }
+        for attribute in 0..NUM_VERTEX_ATTRIBUTES {
+            if attribute != self.bitmap_program.vertex_position_location
+                && attribute != self.bitmap_program.vertex_color_location
+            {
+                self.gl.disable_vertex_attrib_array(attribute);
+            }
+        }
+        self.gl
+            .bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, Some(&draw.index_buffer.buffer));
 
         let program = &self.bitmap_program;
 
@@ -1361,6 +1404,7 @@ impl CommandHandler for WebGlRenderBackend {
         self.gl
             .tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_WRAP_T, wrap);
 
+        // Snapshot all bindings and attribute state immediately before the draw.
         // Draw the triangles.
         self.gl
             .draw_elements_with_i32(Gl::TRIANGLE_FAN, draw.num_indices, Gl::UNSIGNED_INT, 0);
@@ -1514,8 +1558,29 @@ impl CommandHandler for WebGlRenderBackend {
         }
     }
 
-    fn render_stage3d(&mut self, _bitmap: BitmapHandle, _transform: Transform) {
-        panic!("Stage3D should not have been created on WebGL backend")
+    fn render_stage3d(&mut self, bitmap: BitmapHandle, transform: Transform) {
+        let texture = as_registry_data(&bitmap);
+        // Context3D shares this WebGL context and may leave its own framebuffer,
+        // viewport, program, and blend functions active. Restore the main stage target.
+        self.gl.bind_framebuffer(Gl::FRAMEBUFFER, None);
+        if let Some(msaa_buffers) = &self.msaa_buffers {
+            self.gl
+                .bind_framebuffer(Gl::FRAMEBUFFER, Some(&msaa_buffers.render_framebuffer));
+        }
+        self.gl
+            .viewport(0, 0, self.renderbuffer_width, self.renderbuffer_height);
+        self.active_program = std::ptr::null();
+        self.mult_color = None;
+        self.add_color = None;
+        self.apply_blend_mode(
+            self.blend_modes
+                .last()
+                .cloned()
+                .unwrap_or(RenderBlendMode::Builtin(BlendMode::Normal)),
+        );
+
+        let region = PixelRegion::for_region(0, 0, texture.width, texture.height);
+        self.render_bitmap(bitmap, transform, true, PixelSnapping::Never, region);
     }
 
     fn draw_rect(&mut self, color: Color, matrix: Matrix) {
@@ -1688,9 +1753,7 @@ impl Drop for Buffer {
 #[derive(Debug)]
 struct Draw {
     draw_type: DrawType,
-    #[expect(dead_code)]
     vertex_buffer: Buffer,
-    #[expect(dead_code)]
     index_buffer: Buffer,
     vao: WebGlVertexArrayObject,
     num_indices: i32,

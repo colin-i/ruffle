@@ -37,19 +37,49 @@ try {
 }
 trace("Invalid matching profile entry rejected: " + invalidMatchingProfileCaught);
 
+var context3DCreateCount = 0;
+var context3DCreateEventCount = 0;
+var removedContext3DListenerFired = false;
+var removedContext3DListener = function(event) {
+    removedContext3DListenerFired = true;
+};
+stage3d.addEventListener("context3DCreate", removedContext3DListener);
+stage3d.removeEventListener("context3DCreate", removedContext3DListener);
+var context3DCreateListener = function(event) {
+    context3DCreateEventCount++;
+    if (context3DCreateEventCount == 1) {
+        trace("Stage3D context3DCreate event fields: " +
+            (event.type == "context3DCreate" &&
+            event.target == stage3d &&
+            event.currentTarget == stage3d &&
+            !event.bubbles &&
+            !event.cancelable &&
+            event.eventPhase == 2));
+    }
+};
+stage3d.addEventListener("context3DCreate", context3DCreateListener);
+stage3d.addEventListener("context3DCreate", context3DCreateListener);
+trace("Stage3D EventDispatcher methods available: " +
+    (typeof(stage3d.addEventListener) == "function" &&
+    typeof(stage3d.removeEventListener) == "function"));
 stage3d.onContext3DCreate = function() {
-    trace("onContext3DCreate fired: " + (this == stage3d && this.context3D != null));
+    context3DCreateCount++;
+    if (context3DCreateCount == 1) {
+        trace("onContext3DCreate fired: " + (this == stage3d && this.context3D != null));
+    }
 };
 stage3d.requestContext3DMatchingProfiles(new Array("baselineConstrained", "baseline"));
 var disposeOnNextFrame = false;
 var stage3DTestStarted = false;
+var disposePhase = 0;
 var context3DForDispose;
+var context3DForExplicitDispose;
 var textureForDispose;
 var programForDispose;
 _root.onEnterFrame = function() {
     if (disposeOnNextFrame) {
-        context3DForDispose.dispose(false);
-        trace("Context3D dispose clears Stage3D context: " + (stage3d.context3D == null));
+        context3DForDispose.dispose();
+        trace("Default Context3D dispose requests recreation: " + (stage3d.context3D == null));
         var disposedContextCallCaught = false;
         try {
             context3DForDispose.clear();
@@ -71,13 +101,65 @@ _root.onEnterFrame = function() {
             disposedProgramUseCaught = true;
         }
         trace("Program3D use after Context3D dispose rejected: " + disposedProgramUseCaught);
-        _root.onEnterFrame = null;
+        disposeOnNextFrame = false;
+        disposePhase = 1;
         return undefined;
     }
 
     var context3D = Stage.stage3Ds[0].context3D;
     if (context3D != null) {
         if (stage3DTestStarted) {
+            if (disposePhase == 1 && context3D != context3DForDispose) {
+                trace("Default dispose recreated Context3D: " + (context3DCreateCount == 2));
+                var recreatedContextUsable = false;
+                try {
+                    context3D.configureBackBuffer(550, 400, 0);
+                    context3D.clear();
+                    context3D.present();
+                    recreatedContextUsable = true;
+                } catch (error) {
+                    recreatedContextUsable = false;
+                }
+                trace("Context3D recreated by dispose() is usable: " + recreatedContextUsable);
+
+                context3DForExplicitDispose = context3D;
+                context3D.dispose(true);
+                trace("dispose(true) requests recreation: " + (stage3d.context3D == null));
+                var explicitDisposedContextCallCaught = false;
+                try {
+                    context3DForExplicitDispose.clear();
+                } catch (error) {
+                    explicitDisposedContextCallCaught = true;
+                }
+                trace("Context3D disposed with true rejects calls: " +
+                    explicitDisposedContextCallCaught);
+                disposePhase = 2;
+                return undefined;
+            }
+            if (disposePhase == 2 &&
+                    context3D != context3DForDispose &&
+                    context3D != context3DForExplicitDispose) {
+                trace("dispose(true) created a fresh Context3D: " + (context3DCreateCount == 3));
+                var explicitlyRecreatedContextUsable = false;
+                try {
+                    context3D.configureBackBuffer(550, 400, 0);
+                    context3D.clear();
+                    context3D.present();
+                    explicitlyRecreatedContextUsable = true;
+                } catch (error) {
+                    explicitlyRecreatedContextUsable = false;
+                }
+                trace("Context3D recreated by dispose(true) is usable: " +
+                    explicitlyRecreatedContextUsable);
+                trace("Stage3D listeners fire once per context creation: " +
+                    (context3DCreateEventCount == 3));
+                trace("Removed Stage3D listener was not called: " +
+                    !removedContext3DListenerFired);
+                context3D.dispose(false);
+                trace("Final dispose(false) clears Stage3D context: " +
+                    (stage3d.context3D == null));
+                _root.onEnterFrame = null;
+            }
             return undefined;
         }
         stage3DTestStarted = true;
@@ -90,8 +172,10 @@ _root.onEnterFrame = function() {
         context3D.enableErrorChecking = false;
         context3D.configureBackBuffer(550, 400, 0);
         trace("Context3D profile: " + context3D.profile);
-        trace("Context3D driverInfo: " + context3D.driverInfo);
-        trace("Max back buffer size: " + context3D.maxBackBufferWidth + "x" + context3D.maxBackBufferHeight);
+        trace("Context3D driverInfo is available: " +
+            (context3D.driverInfo != null && context3D.driverInfo.length > 0));
+        trace("Max back buffer size is sufficient: " +
+            (context3D.maxBackBufferWidth >= 550 && context3D.maxBackBufferHeight >= 400));
         trace("Back buffer size: " + context3D.backBufferWidth + "x" + context3D.backBufferHeight);
         var invalidBackBufferCaught = false;
         try {
@@ -821,7 +905,6 @@ _root.onEnterFrame = function() {
             invalidSamplerMipCaught = true;
         }
         trace("Invalid sampler mipfilter rejected: " + invalidSamplerMipCaught);
-        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
         var cubeProgram = context3D.createProgram();
         var cubeFragmentShader = new Array();
         for (var shaderByte = 0; shaderByte < fragmentShader.length;) {
@@ -834,6 +917,13 @@ _root.onEnterFrame = function() {
         context3D.setProgram(cubeProgram);
         context3D.setVertexBufferAt(0, vertexBuffer, 0, "float3");
         context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnearest");
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        trace("Nearest mip sampler state: ok");
+        context3D.setSamplerStateAt(0, "clamp", "linear", "miplinear");
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        trace("Linear mip sampler state: ok");
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
         context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Cube texture sampled: ok");
         var atfCubeFaceHex = new Array(
@@ -1054,6 +1144,29 @@ _root.onEnterFrame = function() {
         context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
         context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Program, vertex binding, and triangle draw: ok");
+        context3D.enableErrorChecking = true;
+        context3D.setScissorRectangle(new flash.geom.Rectangle(200, 200, 10, 10));
+        var invalidScissorCaught = false;
+        try {
+            context3D.drawTriangles(indexBuffer, 0, 1);
+        } catch (error) {
+            invalidScissorCaught = true;
+        }
+        context3D.enableErrorChecking = false;
+        trace("Invalid scissor rejected with error checking: " + invalidScissorCaught);
+        context3D.setScissorRectangle(null);
+        context3D.setVertexBufferAt(2, null);
+        context3D.enableErrorChecking = true;
+        var missingVertexAttributeCaught = false;
+        try {
+            context3D.drawTriangles(indexBuffer, 0, 1);
+        } catch (error) {
+            missingVertexAttributeCaught = true;
+        }
+        context3D.enableErrorChecking = false;
+        context3D.setVertexBufferAt(2, vertexBuffer, 7, "float2");
+        trace("Missing vertex attribute rejected with error checking: " +
+            missingVertexAttributeCaught);
         var negativeVertexAttributeCaught = false;
         try {
             context3D.setVertexBufferAt(-1, vertexBuffer, 0, "float3");

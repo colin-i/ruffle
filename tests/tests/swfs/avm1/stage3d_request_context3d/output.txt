@@ -5,13 +5,15 @@ Invalid Stage3D coordinate rejected: true
 Invalid Context3D profile rejected: true
 Empty matching profiles rejected: true
 Invalid matching profile entry rejected: true
+Stage3D EventDispatcher methods available: true
+Stage3D context3DCreate event fields: true
 onContext3DCreate fired: true
 Context3D after request: object
 Context3D identity preserved: true
 Context3D enableErrorChecking: true
 Context3D profile: baseline
-Context3D driverInfo: Dummy Ruffle driver
-Max back buffer size: 2048x2048
+Context3D driverInfo is available: true
+Max back buffer size is sufficient: true
 Back buffer size: 550x400
 Invalid back buffer size rejected: true
 VertexBuffer3D: object
@@ -98,6 +100,8 @@ Sampler state: ok
 Anisotropic sampler state: ok
 Invalid sampler wrap rejected: true
 Invalid sampler mipfilter rejected: true
+Nearest mip sampler state: ok
+Linear mip sampler state: ok
 Cube texture sampled: ok
 ATF cubemap samples all six face colors: true
 Malformed async ATF upload returns before parsing: true
@@ -107,6 +111,8 @@ Async 6-face, 2-mip cube upload returns before textureReady: true
 Scissor rectangle: ok
 Render target: ok
 Program, vertex binding, and triangle draw: ok
+Invalid scissor rejected with error checking: true
+Missing vertex attribute rejected with error checking: true
 Negative vertex attribute index rejected: true
 Out-of-range vertex attribute index rejected: true
 Out-of-range vertex buffer offset rejected: true
@@ -132,7 +138,16 @@ Draw without clear rejected: true
 Async 2D textureReady event: true
 Async cube textureReady event: true
 Failed async uploads do not dispatch textureReady: true
-Context3D dispose clears Stage3D context: true
+Default Context3D dispose requests recreation: true
 Old Context3D rejects calls after dispose: true
 Texture use after Context3D dispose rejected: true
 Program3D use after Context3D dispose rejected: true
+Default dispose recreated Context3D: true
+Context3D recreated by dispose() is usable: true
+dispose(true) requests recreation: true
+Context3D disposed with true rejects calls: true
+dispose(true) created a fresh Context3D: true
+Context3D recreated by dispose(true) is usable: true
+Stage3D listeners fire once per context creation: true
+Removed Stage3D listener was not called: true
+Final dispose(false) clears Stage3D context: true
