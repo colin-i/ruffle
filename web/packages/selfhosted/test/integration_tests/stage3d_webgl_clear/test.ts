@@ -49,8 +49,8 @@ describe("WebGL Stage3D clear", () => {
             // Stage3D is rendered at (0, 0) with a 100x100 back buffer.
             // WebGL readPixels uses a bottom-left origin, so sample its center.
             gl.readPixels(
-                50,
-                canvas.height - 50,
+                Math.floor(canvas.width / 2),
+                Math.floor(canvas.height / 2),
                 1,
                 1,
                 gl.RGBA,
