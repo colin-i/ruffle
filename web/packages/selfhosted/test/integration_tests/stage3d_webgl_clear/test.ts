@@ -9,6 +9,28 @@ import { expect } from "chai";
 describe("WebGL Stage3D clear", () => {
     it("creates a context and presents the cleared back buffer", async () => {
         await openTest(browser, "integration_tests/stage3d_webgl_clear");
+        await browser.execute(() => {
+            // Keep the WebGL drawing buffer available for the pixel assertion below.
+            const canvasPrototype = HTMLCanvasElement.prototype as any;
+            const originalGetContext = canvasPrototype.getContext;
+            canvasPrototype.getContext = function (
+                this: HTMLCanvasElement,
+                contextId: string,
+                options?: Record<string, unknown>,
+            ) {
+                if (contextId === "webgl" || contextId === "webgl2") {
+                    options = { ...options, preserveDrawingBuffer: true };
+                }
+                return originalGetContext.call(this, contextId, options);
+            };
+
+            window.RufflePlayer ??= {};
+            window.RufflePlayer.config = {
+                ...window.RufflePlayer.config,
+                preferredRenderer: "webgl",
+                logLevel: "warn",
+            };
+        });
         await injectRuffleAndWait(browser);
         const player = await browser.$("<ruffle-object>").getElement();
         await playAndMonitor(browser, player, [
@@ -17,19 +39,18 @@ describe("WebGL Stage3D clear", () => {
         ]);
 
         const canvas = await player.shadow$("canvas");
-        const pixel = await browser.execute(async (element) => {
+        const pixel = await browser.execute((element) => {
             const canvas = element as HTMLCanvasElement;
-            await new Promise<void>((resolve) => {
-                requestAnimationFrame(() => resolve());
-            });
             const gl = canvas.getContext("webgl") || canvas.getContext("webgl2");
             if (!gl) {
                 throw new Error("Ruffle did not create a WebGL context");
             }
             const pixel = new Uint8Array(4);
+            // Stage3D is rendered at (0, 0) with a 100x100 back buffer.
+            // WebGL readPixels uses a bottom-left origin, so sample its center.
             gl.readPixels(
-                Math.floor(canvas.width / 2),
-                Math.floor(canvas.height / 2),
+                50,
+                canvas.height - 50,
                 1,
                 1,
                 gl.RGBA,

@@ -342,6 +342,12 @@ impl Context3D for WebGlContext3D {
                         .bind_framebuffer(Gl::FRAMEBUFFER, Some(&back.framebuffer));
                     self.gl
                         .viewport(0, 0, self.width as i32, self.height as i32);
+                    // This GL context is shared with the stage renderer. Reset its
+                    // masks so they cannot clip a Context3D clear.
+                    self.gl.color_mask(true, true, true, true);
+                    self.gl.depth_mask(true);
+                    self.gl.stencil_mask(u32::MAX);
+                    self.gl.disable(Gl::SCISSOR_TEST);
                     self.gl
                         .clear_color(red as f32, green as f32, blue as f32, alpha as f32);
                     let mut clear_mask = 0;
