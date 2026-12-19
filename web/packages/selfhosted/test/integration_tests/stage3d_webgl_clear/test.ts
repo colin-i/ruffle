@@ -7,7 +7,7 @@ import {
 import { expect } from "chai";
 
 describe("WebGL Stage3D buffers", () => {
-    it("uploads vertex and index data and presents the cleared back buffer", async () => {
+    it("uploads buffers and draws a magenta triangle", async () => {
         await openTest(browser, "integration_tests/stage3d_webgl_clear");
         await browser.execute(() => {
             // Keep the WebGL drawing buffer available for the pixel assertion below.
@@ -28,9 +28,26 @@ describe("WebGL Stage3D buffers", () => {
                         return context;
                     }
                     gl.__stage3dUploadHookInstalled = true;
+                    (window as any).__stage3dWebGlVersion = gl.getParameter(gl.VERSION);
                     const originalBufferSubData = gl.bufferSubData.bind(gl);
+                    const originalBindBuffer = gl.bindBuffer.bind(gl);
+                    gl.bindBuffer = function (target: number, buffer: WebGLBuffer | null) {
+                        const errorBefore =
+                            target === gl.ELEMENT_ARRAY_BUFFER ? gl.getError() : null;
+                        originalBindBuffer(target, buffer);
+                        if (target === gl.ELEMENT_ARRAY_BUFFER) {
+                            (window as any).__stage3dElementBufferBindings.push({
+                                bound: !!buffer,
+                                isBuffer: !!buffer && gl.isBuffer(buffer),
+                                vertexArray: !!gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+                                current: !!gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING),
+                                errorBefore,
+                                errorAfter: gl.getError(),
+                            });
+                        }
+                    };
                     gl.bufferSubData = function (target: number, offset: number, data: any) {
-                        if (target === 0x8892) {
+                        if (target === 0x8892 || target === 0x8893) {
                             (window as any).__stage3dBufferUploads.push({
                                 target,
                                 offset,
@@ -39,11 +56,69 @@ describe("WebGL Stage3D buffers", () => {
                         }
                         return originalBufferSubData(target, offset, data);
                     };
+                    const originalDrawElements = gl.drawElements.bind(gl);
+                    gl.drawElements = function (
+                        mode: number,
+                        count: number,
+                        type: number,
+                        offset: number,
+                    ) {
+                        if (mode === gl.TRIANGLES && type === gl.UNSIGNED_SHORT) {
+                            const errorBefore = gl.getError();
+                            const currentProgram = gl.getParameter(gl.CURRENT_PROGRAM);
+                            const elementBuffer = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
+                            const attributes = [0, 1].map((index) => ({
+                                enabled: gl.getVertexAttrib(index, gl.VERTEX_ATTRIB_ARRAY_ENABLED),
+                                buffer: !!gl.getVertexAttrib(
+                                    index,
+                                    gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING,
+                                ),
+                                size: gl.getVertexAttrib(index, gl.VERTEX_ATTRIB_ARRAY_SIZE),
+                                type: gl.getVertexAttrib(index, gl.VERTEX_ATTRIB_ARRAY_TYPE),
+                                stride: gl.getVertexAttrib(index, gl.VERTEX_ATTRIB_ARRAY_STRIDE),
+                                offset: gl.getVertexAttribOffset(
+                                    index,
+                                    gl.VERTEX_ATTRIB_ARRAY_POINTER,
+                                ),
+                            }));
+                            const state = {
+                                currentProgram: !!currentProgram,
+                                programLinked:
+                                    !!currentProgram &&
+                                    gl.getProgramParameter(currentProgram, gl.LINK_STATUS),
+                                vertexArray: !!gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+                                elementBuffer: !!elementBuffer,
+                                elementBufferSize: elementBuffer
+                                    ? gl.getBufferParameter(
+                                          gl.ELEMENT_ARRAY_BUFFER,
+                                          gl.BUFFER_SIZE,
+                                      )
+                                    : null,
+                                framebufferStatus: gl.checkFramebufferStatus(gl.FRAMEBUFFER),
+                                attributes,
+                            };
+                            const errorDuringStateQuery = gl.getError();
+                            originalDrawElements(mode, count, type, offset);
+                            (window as any).__stage3dDrawCalls.push({
+                                count,
+                                offset,
+                                errorBefore,
+                                errorDuringStateQuery,
+                                errorAfter: gl.getError(),
+                                state,
+                            });
+                        } else {
+                            originalDrawElements(mode, count, type, offset);
+                        }
+                    };
                 }
                 return context;
             };
 
             (window as any).__stage3dBufferUploads = [];
+            (window as any).__stage3dElementBufferBindings = [];
+            (window as any).__stage3dDrawCalls = [];
+            (window as any).__stage3dWebGlVersion = null;
 
             window.RufflePlayer ??= {};
             window.RufflePlayer.config = {
@@ -57,6 +132,7 @@ describe("WebGL Stage3D buffers", () => {
         await playAndMonitor(browser, player, [
             "object",
             "Stage3D vertex and index buffer uploads completed",
+            "Stage3D triangle draw completed",
             "Stage3D clear and present completed",
         ]);
 
@@ -81,11 +157,17 @@ describe("WebGL Stage3D buffers", () => {
             );
             return [...pixel];
         }, canvas);
-        expect(pixel).to.deep.equal([0, 0, 255, 255]);
+        const diagnostics = await browser.execute(() => ({
+            version: (window as any).__stage3dWebGlVersion,
+            elementBufferBindings: (window as any).__stage3dElementBufferBindings,
+            drawCalls: (window as any).__stage3dDrawCalls,
+        }));
+        expect(pixel, `WebGL diagnostics: ${JSON.stringify(diagnostics)}`)
+            .to.deep.equal([255, 0, 255, 255]);
 
         const uploads = await browser.execute(() => (window as any).__stage3dBufferUploads);
-        expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 36 });
-        expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 6 });
+        expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 84 });
+        expect(uploads).to.deep.include({ target: 0x8893, offset: 0, byteLength: 6 });
 
         assertNoMoreTraceOutput(browser, player);
     });

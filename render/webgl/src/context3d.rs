@@ -1,4 +1,4 @@
-use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
+use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use wasm_bindgen::JsCast;
 use naga_agal::AgalError;
@@ -10,7 +10,7 @@ use ruffle_render::{
     bitmap::BitmapHandle,
     error::Error,
 };
-use web_sys::{WebGlBuffer, WebGlFramebuffer, WebGlRenderingContext as Gl, WebGlTexture};
+use web_sys::{WebGl2RenderingContext as Gl2, WebGlBuffer, WebGlFramebuffer, WebGlRenderingContext as Gl, WebGlTexture, WebGlVertexArrayObject};
 
 use crate::RegistryData;
 
@@ -87,11 +87,150 @@ impl Drop for WebGlVertexBuffer {
 
 impl VertexBuffer for WebGlVertexBuffer {}
 
-struct WebGlShaderModule;
+
+struct WebGlShaderModule {
+    gl: Gl,
+    vertex_shader: naga_agal::ParsedBytecode,
+    fragment_shader: naga_agal::ParsedBytecode,
+    programs: RefCell<HashMap<[Option<naga_agal::VertexAttributeFormat>; naga_agal::MAX_VERTEX_ATTRIBUTES], web_sys::WebGlProgram>>,
+}
+
 impl ShaderModule for WebGlShaderModule {}
+
+impl WebGlShaderModule {
+    fn create_program(
+        &self,
+        vertex_attributes: &[Option<naga_agal::VertexAttributeFormat>; naga_agal::MAX_VERTEX_ATTRIBUTES],
+    ) -> Result<web_sys::WebGlProgram, String> {
+        if let Some(program) = self.programs.borrow().get(vertex_attributes) {
+            return Ok(program.clone());
+        }
+        let gl = &self.gl;
+        let vertex_source = naga_glsl_source(
+            &self.vertex_shader,
+            vertex_attributes,
+            naga::ShaderStage::Vertex,
+        )?;
+        let fragment_source = naga_glsl_source(
+            &self.fragment_shader,
+            vertex_attributes,
+            naga::ShaderStage::Fragment,
+        )?;
+        let vertex_shader = compile_webgl_shader(gl, Gl::VERTEX_SHADER, &vertex_source)?;
+        let fragment_shader = match compile_webgl_shader(gl, Gl::FRAGMENT_SHADER, &fragment_source) {
+            Ok(shader) => shader,
+            Err(error) => {
+                gl.delete_shader(Some(&vertex_shader));
+                return Err(error);
+            }
+        };
+        let program = gl
+            .create_program()
+            .ok_or_else(|| "WebGL could not create a Stage3D program".to_string())?;
+        gl.attach_shader(&program, &vertex_shader);
+        gl.attach_shader(&program, &fragment_shader);
+        gl.link_program(&program);
+        gl.delete_shader(Some(&vertex_shader));
+        gl.delete_shader(Some(&fragment_shader));
+        if gl
+            .get_program_parameter(&program, Gl::LINK_STATUS)
+            .as_bool()
+            != Some(true)
+        {
+            let error = gl
+                .get_program_info_log(&program)
+                .unwrap_or_else(|| "unknown WebGL link error".to_string());
+            gl.delete_program(Some(&program));
+            return Err(format!("Stage3D shader link failed: {error}"));
+        }
+        self.programs
+            .borrow_mut()
+            .insert(*vertex_attributes, program.clone());
+        Ok(program)
+    }
+}
+
+impl Drop for WebGlShaderModule {
+    fn drop(&mut self) {
+        for program in self.programs.get_mut().values() {
+            self.gl.delete_program(Some(program));
+        }
+    }
+}
+
+fn naga_glsl_source(
+    shader: &naga_agal::ParsedBytecode,
+    vertex_attributes: &[Option<naga_agal::VertexAttributeFormat>; naga_agal::MAX_VERTEX_ATTRIBUTES],
+    stage: naga::ShaderStage,
+) -> Result<String, String> {
+    let module = naga_agal::agal_to_naga(shader, vertex_attributes)
+        .map_err(|error| format!("AGAL to Naga conversion failed: {error:?}"))?;
+    let module_info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .map_err(|error| format!("AGAL shader validation failed: {error:?}"))?;
+    let options = naga::back::glsl::Options {
+        version: naga::back::glsl::Version::new_gles(300),
+        writer_flags: naga::back::glsl::WriterFlags::empty(),
+        binding_map: Default::default(),
+        zero_initialize_workgroup_memory: true,
+    };
+    let pipeline_options = naga::back::glsl::PipelineOptions {
+        shader_stage: stage,
+        entry_point: naga_agal::SHADER_ENTRY_POINT.to_string(),
+        multiview: None,
+    };
+    let mut source = String::new();
+    naga::back::glsl::Writer::new(
+        &mut source,
+        &module,
+        &module_info,
+        &options,
+        &pipeline_options,
+        naga::proc::BoundsCheckPolicies::default(),
+    )
+    .map_err(|error| format!("AGAL GLSL generation failed: {error:?}"))?
+    .write()
+    .map_err(|error| format!("AGAL GLSL generation failed: {error:?}"))?;
+    Ok(source)
+}
+
+fn compile_webgl_shader(gl: &Gl, kind: u32, source: &str) -> Result<web_sys::WebGlShader, String> {
+    let shader = gl
+        .create_shader(kind)
+        .ok_or_else(|| "WebGL could not create a Stage3D shader".to_string())?;
+    gl.shader_source(&shader, source);
+    gl.compile_shader(&shader);
+    if gl
+        .get_shader_parameter(&shader, Gl::COMPILE_STATUS)
+        .as_bool()
+        != Some(true)
+    {
+        let error = gl
+            .get_shader_info_log(&shader)
+            .unwrap_or_else(|| "unknown WebGL shader compile error".to_string());
+        gl.delete_shader(Some(&shader));
+        return Err(format!("Stage3D shader compilation failed: {error}"));
+    }
+    Ok(shader)
+}
+
+#[derive(Clone)]
+struct WebGlVertexAttribute {
+    buffer: Rc<WebGlVertexBuffer>,
+    format: ruffle_render::backend::Context3DVertexBufferFormat,
+    offset: u32,
+}
+
 
 pub(crate) struct WebGlContext3D {
     gl: Gl,
+    gl2: Option<Gl2>,
+    vertex_array: Option<WebGlVertexArrayObject>,
+    shader_module: Option<Rc<WebGlShaderModule>>,
+    vertex_attributes: [Option<WebGlVertexAttribute>; naga_agal::MAX_VERTEX_ATTRIBUTES],
     profile: Context3DProfile,
     front: Option<RenderTarget>,
     back: Option<RenderTarget>,
@@ -102,7 +241,7 @@ pub(crate) struct WebGlContext3D {
 }
 
 impl WebGlContext3D {
-    pub(crate) fn new(gl: Gl, profile: Context3DProfile) -> Result<Self, Error> {
+    pub(crate) fn new(gl: Gl, gl2: Option<Gl2>, profile: Context3DProfile) -> Result<Self, Error> {
         let texture = gl.create_texture().ok_or_else(|| {
             Error::Unimplemented("WebGL could not create Stage3D placeholder texture".into())
         })?;
@@ -126,8 +265,13 @@ impl WebGlContext3D {
             texture,
         }));
 
+        let vertex_array = gl2.as_ref().and_then(|gl2| gl2.create_vertex_array());
         Ok(Self {
             gl,
+            gl2,
+            vertex_array,
+            shader_module: None,
+            vertex_attributes: std::array::from_fn(|_| None),
             profile,
             front: None,
             back: None,
@@ -136,6 +280,163 @@ impl WebGlContext3D {
             height: 0,
             buffers_cleared: false,
         })
+    }
+    fn draw_triangles(
+        &mut self,
+        index_buffer: &dyn IndexBuffer,
+        first_index: usize,
+        num_triangles: isize,
+    ) {
+        let (Some(gl2), Some(vertex_array), Some(shader_module)) = (
+            self.gl2.as_ref(),
+            self.vertex_array.as_ref(),
+            self.shader_module.as_ref(),
+        ) else {
+            log::warn!("WebGL Stage3D drawing requires WebGL2 and uploaded shaders");
+            return;
+        };
+        let Some(index_buffer) = <dyn Any>::downcast_ref::<WebGlIndexBuffer>(index_buffer) else {
+            log::error!("WebGL Context3D received a foreign index buffer for drawTriangles");
+            return;
+        };
+        let Some(index_gl_buffer) = index_buffer.buffer.as_ref() else {
+            log::warn!("Ignoring drawTriangles with a disposed WebGL index buffer");
+            return;
+        };
+        let Some(num_indices) = usize::try_from(num_triangles)
+            .ok()
+            .and_then(|triangles| triangles.checked_mul(3))
+        else {
+            log::warn!("Ignoring WebGL drawTriangles with an invalid triangle count");
+            return;
+        };
+        let Some(end_index) = first_index.checked_add(num_indices) else {
+            log::warn!("Ignoring WebGL drawTriangles with an oversized index range");
+            return;
+        };
+        if end_index > index_buffer.num_indices as usize {
+            log::warn!("Ignoring out-of-range WebGL drawTriangles index range");
+            return;
+        }
+        let Some(index_count) = i32::try_from(num_indices).ok() else {
+            log::warn!("Ignoring WebGL drawTriangles with too many indices");
+            return;
+        };
+        let Some(index_offset) = first_index
+            .checked_mul(std::mem::size_of::<u16>())
+            .and_then(|offset| i32::try_from(offset).ok())
+        else {
+            log::warn!("Ignoring WebGL drawTriangles with an oversized index offset");
+            return;
+        };
+        let vertex_formats = std::array::from_fn(|index| {
+            self.vertex_attributes[index].as_ref().map(|attribute| match attribute.format {
+                ruffle_render::backend::Context3DVertexBufferFormat::Float1 => {
+                    naga_agal::VertexAttributeFormat::Float1
+                }
+                ruffle_render::backend::Context3DVertexBufferFormat::Float2 => {
+                    naga_agal::VertexAttributeFormat::Float2
+                }
+                ruffle_render::backend::Context3DVertexBufferFormat::Float3 => {
+                    naga_agal::VertexAttributeFormat::Float3
+                }
+                ruffle_render::backend::Context3DVertexBufferFormat::Float4 => {
+                    naga_agal::VertexAttributeFormat::Float4
+                }
+                ruffle_render::backend::Context3DVertexBufferFormat::Bytes4 => {
+                    naga_agal::VertexAttributeFormat::Bytes4
+                }
+            })
+        });
+        let program = match shader_module.create_program(&vertex_formats) {
+            Ok(program) => program,
+            Err(error) => {
+                log::error!("{error}");
+                return;
+            }
+        };
+        let Some(back) = self.back.as_ref() else {
+            log::warn!("Ignoring WebGL drawTriangles before configureBackBuffer");
+            return;
+        };
+
+        self.gl.bind_framebuffer(Gl::FRAMEBUFFER, Some(&back.framebuffer));
+        self.gl
+            .viewport(0, 0, self.width as i32, self.height as i32);
+        self.gl.color_mask(true, true, true, true);
+        self.gl.disable(Gl::SCISSOR_TEST);
+        self.gl.disable(Gl::CULL_FACE);
+        self.gl.disable(Gl::DEPTH_TEST);
+        self.gl.disable(Gl::BLEND);
+        gl2.bind_vertex_array(Some(vertex_array));
+        self.gl.use_program(Some(&program));
+
+        for (index, attribute) in self.vertex_attributes.iter().enumerate() {
+            let index = index as u32;
+            let Some(attribute) = attribute else {
+                self.gl.disable_vertex_attrib_array(index);
+                continue;
+            };
+            let Some(buffer) = attribute.buffer.buffer.as_ref() else {
+                self.gl.use_program(None);
+                gl2.bind_vertex_array(None);
+                log::warn!("Ignoring WebGL drawTriangles with a disposed vertex buffer");
+                return;
+            };
+            let Some(stride) = (attribute.buffer.data_32_per_vertex as i32).checked_mul(4) else {
+                self.gl.use_program(None);
+                gl2.bind_vertex_array(None);
+                log::warn!("Ignoring WebGL drawTriangles with an invalid vertex stride");
+                return;
+            };
+            let Some(offset) = attribute
+                .offset
+                .checked_mul(4)
+                .and_then(|offset| i32::try_from(offset).ok())
+            else {
+                self.gl.use_program(None);
+                gl2.bind_vertex_array(None);
+                log::warn!("Ignoring WebGL drawTriangles with an invalid vertex offset");
+                return;
+            };
+            let (size, kind, normalized) = match attribute.format {
+                ruffle_render::backend::Context3DVertexBufferFormat::Float1 => {
+                    (1, Gl::FLOAT, false)
+                }
+                ruffle_render::backend::Context3DVertexBufferFormat::Float2 => {
+                    (2, Gl::FLOAT, false)
+                }
+                ruffle_render::backend::Context3DVertexBufferFormat::Float3 => {
+                    (3, Gl::FLOAT, false)
+                }
+                ruffle_render::backend::Context3DVertexBufferFormat::Float4 => {
+                    (4, Gl::FLOAT, false)
+                }
+                ruffle_render::backend::Context3DVertexBufferFormat::Bytes4 => {
+                    (4, Gl::UNSIGNED_BYTE, true)
+                }
+            };
+            self.gl.bind_buffer(Gl::ARRAY_BUFFER, Some(buffer));
+            self.gl
+                .vertex_attrib_pointer_with_i32(index, size, kind, normalized, stride, offset);
+            self.gl.enable_vertex_attrib_array(index);
+        }
+
+        self.gl
+            .bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, Some(index_gl_buffer));
+        let stencil_test_enabled = self.gl.is_enabled(Gl::STENCIL_TEST);
+        self.gl.disable(Gl::STENCIL_TEST);
+        self.gl.draw_elements_with_i32(
+            Gl::TRIANGLES,
+            index_count,
+            Gl::UNSIGNED_SHORT,
+            index_offset,
+        );
+        if stencil_test_enabled {
+            self.gl.enable(Gl::STENCIL_TEST);
+        }
+        self.gl.use_program(None);
+        gl2.bind_vertex_array(None);
     }
 
     fn make_target(&self, width: u32, height: u32) -> Result<RenderTarget, Error> {
@@ -324,14 +625,15 @@ impl Context3D for WebGlContext3D {
         let mut allocation_failed = false;
         if let (Some(gl_buffer), Some(size_bytes)) = (&buffer, size_bytes) {
             if let Ok(size) = i32::try_from(size_bytes) {
-                let previous_array_buffer = self
+                let previous_element_buffer = self
                     .gl
-                    .get_parameter(Gl::ARRAY_BUFFER_BINDING)
+                    .get_parameter(Gl::ELEMENT_ARRAY_BUFFER_BINDING)
                     .ok()
                     .and_then(|value| value.dyn_into::<WebGlBuffer>().ok());
-                self.gl.bind_buffer(Gl::ARRAY_BUFFER, Some(gl_buffer));
+                self.gl
+                    .bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, Some(gl_buffer));
                 self.gl.buffer_data_with_i32(
-                    Gl::ARRAY_BUFFER,
+                    Gl::ELEMENT_ARRAY_BUFFER,
                     size,
                     match usage {
                         BufferUsage::StaticDraw => Gl::STATIC_DRAW,
@@ -339,7 +641,7 @@ impl Context3D for WebGlContext3D {
                     },
                 );
                 self.gl
-                    .bind_buffer(Gl::ARRAY_BUFFER, previous_array_buffer.as_ref());
+                    .bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, previous_element_buffer.as_ref());
             } else {
                 log::error!("Stage3D index buffer exceeds the WebGL size limit");
                 self.gl.delete_buffer(Some(gl_buffer));
@@ -439,9 +741,14 @@ impl Context3D for WebGlContext3D {
         vertex_shader_agal: Vec<u8>,
         fragment_shader_agal: Vec<u8>,
     ) -> Result<(), AgalError> {
-        naga_agal::parse_bytecode(&vertex_shader_agal)?;
-        naga_agal::parse_bytecode(&fragment_shader_agal)?;
-        *module.borrow_mut() = Some(Rc::new(WebGlShaderModule));
+        let vertex_shader = naga_agal::parse_bytecode(&vertex_shader_agal)?;
+        let fragment_shader = naga_agal::parse_bytecode(&fragment_shader_agal)?;
+        *module.borrow_mut() = Some(Rc::new(WebGlShaderModule {
+            gl: self.gl.clone(),
+            vertex_shader,
+            fragment_shader,
+            programs: RefCell::new(HashMap::new()),
+        }));
         Ok(())
     }
 
@@ -486,6 +793,47 @@ impl Context3D for WebGlContext3D {
                     self.buffers_cleared = true;
                 }
             }
+            Context3DCommand::SetShaders { module } => {
+                self.shader_module = module.and_then(|module| {
+                    Rc::<dyn Any>::downcast::<WebGlShaderModule>(module).ok()
+                });
+            }
+            Context3DCommand::SetVertexBufferAt {
+                index,
+                buffer,
+                buffer_offset,
+            } => {
+                let Some(slot) = self.vertex_attributes.get_mut(index as usize) else {
+                    log::warn!("Ignoring out-of-range WebGL Stage3D vertex attribute {index}");
+                    return;
+                };
+                *slot = buffer.and_then(|(buffer, format)| {
+                    Rc::<dyn Any>::downcast::<WebGlVertexBuffer>(buffer)
+                        .ok()
+                        .map(|buffer| WebGlVertexAttribute {
+                            buffer,
+                            format,
+                            offset: buffer_offset,
+                        })
+                });
+            }
+            Context3DCommand::DisposeVertexBuffer { buffer } => {
+                let buffer_ptr = Rc::as_ptr(&buffer) as *const ();
+                for attribute in &mut self.vertex_attributes {
+                    if attribute.as_ref().is_some_and(|attribute| {
+                        Rc::as_ptr(&attribute.buffer) as *const () == buffer_ptr
+                    }) {
+                        *attribute = None;
+                    }
+                }
+            }
+            Context3DCommand::DrawTriangles {
+                index_buffer,
+                first_index,
+                num_triangles,
+            } => {
+                self.draw_triangles(index_buffer, first_index, num_triangles);
+            }
             Context3DCommand::UploadToIndexBuffer {
                 buffer,
                 start_offset,
@@ -512,15 +860,20 @@ impl Context3D for WebGlContext3D {
                     log::warn!("Ignoring WebGL index upload with an oversized offset");
                     return;
                 };
-                let previous_array_buffer = self
+                let previous_element_buffer = self
                     .gl
-                    .get_parameter(Gl::ARRAY_BUFFER_BINDING)
+                    .get_parameter(Gl::ELEMENT_ARRAY_BUFFER_BINDING)
                     .ok()
                     .and_then(|value| value.dyn_into::<WebGlBuffer>().ok());
-                self.gl.bind_buffer(Gl::ARRAY_BUFFER, Some(gl_buffer));
-                self.gl.buffer_sub_data_with_i32_and_u8_array(Gl::ARRAY_BUFFER, byte_offset, data);
                 self.gl
-                    .bind_buffer(Gl::ARRAY_BUFFER, previous_array_buffer.as_ref());
+                    .bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, Some(gl_buffer));
+                self.gl.buffer_sub_data_with_i32_and_u8_array(
+                    Gl::ELEMENT_ARRAY_BUFFER,
+                    byte_offset,
+                    data,
+                );
+                self.gl
+                    .bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, previous_element_buffer.as_ref());
             }
             Context3DCommand::UploadToVertexBuffer {
                 buffer,
