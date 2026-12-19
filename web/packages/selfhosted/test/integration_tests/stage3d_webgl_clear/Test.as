@@ -127,7 +127,7 @@ _root.onEnterFrame = function() {
         context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 1, 1));
         context3D.drawTriangles(indexBuffer, 0, 1);
         var renderTexture = context3D.createTexture(100, 100, "bgra", true, 0);
-        context3D.setRenderToTexture(renderTexture, true, 0, 0);
+        context3D.setRenderToTexture(renderTexture, true, 4, 0);
         context3D.clear(0, 0, 0, 1, 1, 0, 3);
         context3D.setProgram(program);
         context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 0, 1));
@@ -148,6 +148,45 @@ _root.onEnterFrame = function() {
             0.5, 0.5
         ), 0, 3);
         context3D.setVertexBufferAt(2, textureCoordinates, 0, "float2");
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        var compressedTexture = context3D.createTexture(4, 4, "compressedAlpha", false, 0);
+        var compressedAtf = new flash.utils.ByteArray();
+        var compressedAtfBytes = new Array(
+            65, 84, 70, 0, 0, 0, 5, 2, 2, 1,
+            0, 0, 16, 255, 255, 0, 0, 0, 0, 0, 0,
+            0, 248, 0, 248, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        );
+        for (var atfByte = 0; atfByte < compressedAtfBytes.length;) {
+            compressedAtf.writeByte(compressedAtfBytes[atfByte]);
+            atfByte++;
+        }
+        compressedTexture.uploadCompressedTextureFromByteArray(compressedAtf, 0);
+        context3D.setTextureAt(0, compressedTexture);
+        context3D.setProgram(textureProgram);
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
+        context3D.setDepthTest(false, "always");
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        context3D.clear(0, 0, 1, 1, 1, 0, 7);
+        context3D.setRenderToBackBuffer();
+        context3D.setProgram(program);
+        context3D.setDepthTest(false, "always");
+        context3D.setStencilReferenceValue(1);
+        context3D.setStencilActions("frontAndBack", "always", "set", "keep", "keep");
+        context3D.setColorMask(false, false, false, false);
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        context3D.setColorMask(true, true, true, true);
+        context3D.setStencilReferenceValue(0);
+        context3D.setStencilActions("frontAndBack", "equal", "keep", "keep", "keep");
+        context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 0, 0, 1));
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        context3D.setStencilReferenceValue(1);
+        context3D.setProgramConstantsFromVector("fragment", 0, new Array(0, 1, 0, 1));
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        context3D.configureBackBuffer(100, 100, 4, true);
+        context3D.clear(0, 0, 1, 1, 1, 0, 7);
+        context3D.setStencilActions("none", "always", "keep", "keep", "keep");
+        context3D.setProgramConstantsFromVector("fragment", 0, new Array(0, 1, 0, 1));
         context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Stage3D triangle draw completed");
         context3D.present();

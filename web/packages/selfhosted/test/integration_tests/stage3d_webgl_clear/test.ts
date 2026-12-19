@@ -7,7 +7,7 @@ import {
 import { expect } from "chai";
 
 describe("WebGL Stage3D rendering state", () => {
-    it("uploads buffers, applies render state, and renders to textures", async () => {
+    it("applies WebGL Stage3D render state, textures, stencil, and MSAA", async () => {
         await openTest(browser, "integration_tests/stage3d_webgl_clear");
         await browser.execute(() => {
             // Keep the WebGL drawing buffer available for the pixel assertion below.
@@ -48,13 +48,26 @@ describe("WebGL Stage3D rendering state", () => {
                     ) {
                         originalDrawElements(mode, count, type, offset);
                         if (mode === gl.TRIANGLES && type === gl.UNSIGNED_SHORT) {
+                            const samples = gl.getParameter(gl.SAMPLES);
+                            if (samples > 0) {
+                                (window as any).__stage3dDrawPixels.push({
+                                    samples,
+                                    center: null,
+                                    scissor: null,
+                                    outside: null,
+                                });
+                                return;
+                            }
                             const centerPixel = new Uint8Array(4);
                             const scissorPixel = new Uint8Array(4);
+                            const outsidePixel = new Uint8Array(4);
                             gl.readPixels(50, 50, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, centerPixel);
                             gl.readPixels(42, 50, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, scissorPixel);
+                            gl.readPixels(15, 50, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, outsidePixel);
                             (window as any).__stage3dDrawPixels.push({
                                 center: [...centerPixel],
                                 scissor: [...scissorPixel],
+                                outside: [...outsidePixel],
                             });
                         }
                     };
@@ -102,7 +115,7 @@ describe("WebGL Stage3D rendering state", () => {
             );
             return [...pixel];
         }, canvas);
-        expect(pixel).to.deep.equal([255, 255, 0, 255]);
+        expect(pixel).to.deep.equal([0, 255, 0, 255]);
 
         const drawPixels = await browser.execute(() => (window as any).__stage3dDrawPixels);
         expect(drawPixels.map((draw: any) => draw.center)).to.deep.equal([
@@ -114,14 +127,26 @@ describe("WebGL Stage3D rendering state", () => {
             [0, 0, 255, 255],
             [0, 255, 0, 255],
             [255, 0, 0, 255],
+            null,
             [255, 255, 0, 255],
-            [255, 255, 0, 255],
+            [255, 0, 0, 255],
+            [0, 0, 255, 255],
+            [0, 0, 255, 255],
+            [0, 255, 0, 255],
+            null,
         ]);
         expect(drawPixels[5].scissor).to.deep.equal([255, 0, 0, 255]);
         expect(drawPixels[6].scissor).to.deep.equal([0, 255, 0, 255]);
         expect(drawPixels[7].scissor).to.deep.equal([255, 0, 0, 255]);
-        expect(drawPixels[8].scissor).to.deep.equal([255, 255, 0, 255]);
+        expect(drawPixels[8].samples).to.be.greaterThan(1);
+        expect(drawPixels[8].scissor).to.equal(null);
         expect(drawPixels[9].scissor).to.deep.equal([255, 255, 0, 255]);
+        expect(drawPixels[10].center).to.deep.equal([255, 0, 0, 255]);
+        expect(drawPixels[11].center).to.deep.equal([0, 0, 255, 255]);
+        expect(drawPixels[12].center).to.deep.equal([0, 0, 255, 255]);
+        expect(drawPixels[13].center).to.deep.equal([0, 255, 0, 255]);
+        expect(drawPixels[13].outside).to.deep.equal([0, 0, 255, 255]);
+        expect(drawPixels[14].samples).to.be.greaterThan(1);
 
         const uploads = await browser.execute(() => (window as any).__stage3dBufferUploads);
         expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 84 });
