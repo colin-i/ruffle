@@ -5044,6 +5044,7 @@ dependencies = [
  "bytemuck",
  "js-sys",
  "log",
+ "naga",
  "naga-agal",
  "ruffle_render",
  "ruffle_web_common",

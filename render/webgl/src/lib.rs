@@ -1170,6 +1170,7 @@ impl RenderBackend for WebGlRenderBackend {
     ) -> Result<Box<dyn Context3D>, BitmapError> {
         Ok(Box::new(context3d::WebGlContext3D::new(
             self.gl.clone(),
+            self.gl2.clone(),
             profile,
         )?))
     }

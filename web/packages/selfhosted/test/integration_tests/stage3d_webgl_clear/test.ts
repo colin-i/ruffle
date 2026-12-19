@@ -6,8 +6,8 @@ import {
 } from "../../utils.js";
 import { expect } from "chai";
 
-describe("WebGL Stage3D clear", () => {
-    it("creates a context and presents the cleared back buffer", async () => {
+describe("WebGL Stage3D rendering state", () => {
+    it("uploads buffers and applies render state with 2D and cube textures", async () => {
         await openTest(browser, "integration_tests/stage3d_webgl_clear");
         await browser.execute(() => {
             // Keep the WebGL drawing buffer available for the pixel assertion below.
@@ -21,8 +21,49 @@ describe("WebGL Stage3D clear", () => {
                 if (contextId === "webgl" || contextId === "webgl2") {
                     options = { ...options, preserveDrawingBuffer: true };
                 }
-                return originalGetContext.call(this, contextId, options);
+                const context = originalGetContext.call(this, contextId, options);
+                if ((contextId === "webgl" || contextId === "webgl2") && context) {
+                    const gl = context as any;
+                    if (gl.__stage3dUploadHookInstalled) {
+                        return context;
+                    }
+                    gl.__stage3dUploadHookInstalled = true;
+                    const originalBufferSubData = gl.bufferSubData.bind(gl);
+                    gl.bufferSubData = function (target: number, offset: number, data: any) {
+                        if (target === 0x8892 || target === 0x8893) {
+                            (window as any).__stage3dBufferUploads.push({
+                                target,
+                                offset,
+                                byteLength: data.byteLength,
+                            });
+                        }
+                        return originalBufferSubData(target, offset, data);
+                    };
+                    const originalDrawElements = gl.drawElements.bind(gl);
+                    gl.drawElements = function (
+                        mode: number,
+                        count: number,
+                        type: number,
+                        offset: number,
+                    ) {
+                        originalDrawElements(mode, count, type, offset);
+                        if (mode === gl.TRIANGLES && type === gl.UNSIGNED_SHORT) {
+                            const centerPixel = new Uint8Array(4);
+                            const scissorPixel = new Uint8Array(4);
+                            gl.readPixels(50, 50, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, centerPixel);
+                            gl.readPixels(42, 50, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, scissorPixel);
+                            (window as any).__stage3dDrawPixels.push({
+                                center: [...centerPixel],
+                                scissor: [...scissorPixel],
+                            });
+                        }
+                    };
+                }
+                return context;
             };
+
+            (window as any).__stage3dBufferUploads = [];
+            (window as any).__stage3dDrawPixels = [];
 
             window.RufflePlayer ??= {};
             window.RufflePlayer.config = {
@@ -35,6 +76,8 @@ describe("WebGL Stage3D clear", () => {
         const player = await browser.$("<ruffle-object>").getElement();
         await playAndMonitor(browser, player, [
             "object",
+            "Stage3D vertex and index buffer uploads completed",
+            "Stage3D triangle draw completed",
             "Stage3D clear and present completed",
         ]);
 
@@ -59,7 +102,26 @@ describe("WebGL Stage3D clear", () => {
             );
             return [...pixel];
         }, canvas);
-        expect(pixel).to.deep.equal([0, 0, 255, 255]);
+        expect(pixel).to.deep.equal([255, 0, 0, 255]);
+
+        const drawPixels = await browser.execute(() => (window as any).__stage3dDrawPixels);
+        expect(drawPixels.map((draw: any) => draw.center)).to.deep.equal([
+            [255, 0, 255, 255],
+            [255, 0, 255, 255],
+            [191, 0, 255, 255],
+            [255, 0, 0, 255],
+            [255, 0, 0, 255],
+            [0, 0, 255, 255],
+            [0, 255, 0, 255],
+            [255, 0, 0, 255],
+        ]);
+        expect(drawPixels[5].scissor).to.deep.equal([255, 0, 0, 255]);
+        expect(drawPixels[6].scissor).to.deep.equal([0, 255, 0, 255]);
+        expect(drawPixels[7].scissor).to.deep.equal([255, 0, 0, 255]);
+
+        const uploads = await browser.execute(() => (window as any).__stage3dBufferUploads);
+        expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 84 });
+        expect(uploads).to.deep.include({ target: 0x8893, offset: 0, byteLength: 6 });
 
         assertNoMoreTraceOutput(browser, player);
     });
