@@ -126,6 +126,29 @@ _root.onEnterFrame = function() {
         context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
         context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 1, 1));
         context3D.drawTriangles(indexBuffer, 0, 1);
+        var renderTexture = context3D.createTexture(100, 100, "bgra", true, 0);
+        context3D.setRenderToTexture(renderTexture, true, 0, 0);
+        context3D.clear(0, 0, 0, 1, 1, 0, 3);
+        context3D.setProgram(program);
+        context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 0, 1));
+        vertexBuffer.uploadFromVector(new Array(
+            -0.75, -0.75, 0, 1, 1, 1, 1,
+             0.75, -0.75, 0, 1, 1, 1, 1,
+             0,     0.75, 0, 1, 1, 1, 1
+        ), 0, 3);
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        context3D.setRenderToBackBuffer();
+        context3D.setTextureAt(0, renderTexture);
+        context3D.setProgram(textureProgram);
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
+        var textureCoordinates = context3D.createVertexBuffer(3, 2);
+        textureCoordinates.uploadFromVector(new Array(
+            0.5, 0.5,
+            0.5, 0.5,
+            0.5, 0.5
+        ), 0, 3);
+        context3D.setVertexBufferAt(2, textureCoordinates, 0, "float2");
+        context3D.drawTriangles(indexBuffer, 0, 1);
         trace("Stage3D triangle draw completed");
         context3D.present();
         trace("Stage3D clear and present completed");

@@ -28,6 +28,24 @@ struct RenderTarget {
     bitmap: BitmapHandle,
 }
 
+struct TextureRenderTarget {
+    gl: Gl,
+    framebuffer: WebGlFramebuffer,
+    depth_stencil: Option<WebGlRenderbuffer>,
+    _texture: Rc<dyn Texture>,
+    width: u32,
+    height: u32,
+}
+
+impl Drop for TextureRenderTarget {
+    fn drop(&mut self) {
+        self.gl.delete_framebuffer(Some(&self.framebuffer));
+        if let Some(depth_stencil) = &self.depth_stencil {
+            self.gl.delete_renderbuffer(Some(depth_stencil));
+        }
+    }
+}
+
 impl Drop for RenderTarget {
     fn drop(&mut self) {
         self.gl.delete_framebuffer(Some(&self.framebuffer));
@@ -466,6 +484,7 @@ pub(crate) struct WebGlContext3D {
     profile: Context3DProfile,
     front: Option<RenderTarget>,
     back: Option<RenderTarget>,
+    render_to_texture: Option<TextureRenderTarget>,
     placeholder: BitmapHandle,
     width: u32,
     height: u32,
@@ -535,6 +554,7 @@ impl WebGlContext3D {
             profile,
             front: None,
             back: None,
+            render_to_texture: None,
             placeholder,
             width: 0,
             height: 0,
@@ -637,15 +657,16 @@ impl WebGlContext3D {
                 return;
             }
         }
-        let Some(back) = self.back.as_ref() else {
-            log::warn!("Ignoring WebGL drawTriangles before configureBackBuffer");
+        let Some((framebuffer, width, height, has_depth_stencil)) =
+            self.current_render_target()
+        else {
+            log::warn!("Ignoring WebGL drawTriangles without an active render target");
             return;
         };
-        let has_depth_stencil = back.depth_stencil.is_some();
 
-        self.gl.bind_framebuffer(Gl::FRAMEBUFFER, Some(&back.framebuffer));
         self.gl
-            .viewport(0, 0, self.width as i32, self.height as i32);
+            .bind_framebuffer(Gl::FRAMEBUFFER, Some(&framebuffer));
+        self.gl.viewport(0, 0, width as i32, height as i32);
         gl2.bind_vertex_array(Some(vertex_array));
         if let Some(vertex_constants) = &self.vertex_constants {
             gl2.bind_buffer_base(
@@ -798,7 +819,7 @@ impl WebGlContext3D {
             if self.scissor_rectangle_is_valid() {
                 self.gl.scissor(
                     rect.x_min.to_pixels() as i32,
-                    self.height as i32 - rect.y_max.to_pixels() as i32,
+                    height as i32 - rect.y_max.to_pixels() as i32,
                     rect.width().to_pixels() as i32,
                     rect.height().to_pixels() as i32,
                 );
@@ -1216,6 +1237,163 @@ impl WebGlContext3D {
         })
     }
 
+    fn make_texture_render_target(
+        &self,
+        texture: Rc<dyn Texture>,
+        enable_depth_and_stencil: bool,
+        surface_selector: u32,
+    ) -> Result<TextureRenderTarget, Error> {
+        let Some(resource) =
+            <dyn Any>::downcast_ref::<WebGlTextureResource>(texture.as_ref())
+        else {
+            return Err(Error::Unimplemented(
+                "WebGL received a foreign Stage3D render texture".into(),
+            ));
+        };
+        let Some(gl_texture) = resource.texture.as_ref() else {
+            return Err(Error::Unimplemented(
+                "WebGL cannot render to a disposed Stage3D texture".into(),
+            ));
+        };
+        let width = resource.width;
+        let height = resource.height;
+        let is_cube = resource.is_cube;
+        if resource.width == 0
+            || resource.height == 0
+            || (is_cube && surface_selector >= 6)
+            || (!is_cube && surface_selector != 0)
+        {
+            return Err(Error::Unimplemented(
+                "Invalid WebGL Stage3D render texture surface".into(),
+            ));
+        }
+        let gl2 = if enable_depth_and_stencil {
+            Some(self.gl2.as_ref().ok_or_else(|| {
+                Error::Unimplemented("WebGL Stage3D depth/stencil requires WebGL2".into())
+            })?)
+        } else {
+            None
+        };
+
+        let previous_framebuffer = self
+            .gl
+            .get_parameter(Gl::FRAMEBUFFER_BINDING)
+            .ok()
+            .and_then(|value| value.dyn_into::<WebGlFramebuffer>().ok());
+        let previous_renderbuffer = self.gl2.as_ref().and_then(|gl2| {
+            gl2.get_parameter(Gl2::RENDERBUFFER_BINDING)
+                .ok()
+                .and_then(|value| value.dyn_into::<WebGlRenderbuffer>().ok())
+        });
+        let Some(framebuffer) = self.gl.create_framebuffer() else {
+            return Err(Error::Unimplemented(
+                "WebGL could not create Stage3D render texture framebuffer".into(),
+            ));
+        };
+
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, Some(&framebuffer));
+        let image_target = if is_cube {
+            Gl::TEXTURE_CUBE_MAP_POSITIVE_X + surface_selector
+        } else {
+            Gl::TEXTURE_2D
+        };
+        self.gl.framebuffer_texture_2d(
+            Gl::FRAMEBUFFER,
+            Gl::COLOR_ATTACHMENT0,
+            image_target,
+            Some(gl_texture),
+            0,
+        );
+
+        let depth_stencil = if let Some(gl2) = gl2 {
+            let Some(depth_stencil) = gl2.create_renderbuffer() else {
+                self.gl
+                    .bind_framebuffer(Gl::FRAMEBUFFER, previous_framebuffer.as_ref());
+                self.gl.delete_framebuffer(Some(&framebuffer));
+                return Err(Error::Unimplemented(
+                    "WebGL could not create Stage3D render texture depth/stencil buffer".into(),
+                ));
+            };
+            gl2.bind_renderbuffer(Gl2::RENDERBUFFER, Some(&depth_stencil));
+            gl2.renderbuffer_storage(
+                Gl2::RENDERBUFFER,
+                Gl2::DEPTH24_STENCIL8,
+                width as i32,
+                height as i32,
+            );
+            gl2.framebuffer_renderbuffer(
+                Gl2::FRAMEBUFFER,
+                Gl2::DEPTH_STENCIL_ATTACHMENT,
+                Gl2::RENDERBUFFER,
+                Some(&depth_stencil),
+            );
+            Some(depth_stencil)
+        } else {
+            None
+        };
+
+        let framebuffer_complete =
+            self.gl.check_framebuffer_status(Gl::FRAMEBUFFER) == Gl::FRAMEBUFFER_COMPLETE;
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, previous_framebuffer.as_ref());
+        if let Some(gl2) = &self.gl2 {
+            gl2.bind_renderbuffer(Gl2::RENDERBUFFER, previous_renderbuffer.as_ref());
+        }
+        if !framebuffer_complete {
+            self.gl.delete_framebuffer(Some(&framebuffer));
+            if let Some(depth_stencil) = &depth_stencil {
+                self.gl.delete_renderbuffer(Some(depth_stencil));
+            }
+            return Err(Error::Unimplemented(
+                "WebGL Stage3D render texture framebuffer is incomplete".into(),
+            ));
+        }
+
+        Ok(TextureRenderTarget {
+            gl: self.gl.clone(),
+            framebuffer,
+            depth_stencil,
+            _texture: texture,
+            width,
+            height,
+        })
+    }
+
+    fn current_render_target(&self) -> Option<(WebGlFramebuffer, u32, u32, bool)> {
+        if let Some(target) = &self.render_to_texture {
+            return Some((
+                target.framebuffer.clone(),
+                target.width,
+                target.height,
+                target.depth_stencil.is_some(),
+            ));
+        }
+        self.back.as_ref().map(|target| {
+            (
+                target.framebuffer.clone(),
+                self.width,
+                self.height,
+                target.depth_stencil.is_some(),
+            )
+        })
+    }
+
+    fn bind_current_render_target(&self) -> bool {
+        let Some((framebuffer, width, height, _)) = self.current_render_target() else {
+            return false;
+        };
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, Some(&framebuffer));
+        self.gl.viewport(0, 0, width as i32, height as i32);
+        true
+    }
+
+    fn set_render_to_back_buffer(&mut self) {
+        self.render_to_texture = None;
+        self.bind_current_render_target();
+    }
+
     fn configure_back_buffer(&mut self, width: u32, height: u32, depth_and_stencil: bool) {
         if width == 0 || height == 0 {
             log::warn!("Ignoring zero-sized WebGL Stage3D back buffer");
@@ -1230,12 +1408,9 @@ impl WebGlContext3D {
                 self.height = height;
                 self.front = Some(front);
                 self.back = Some(back);
+                self.render_to_texture = None;
                 self.buffers_cleared = false;
-                if let Some(back) = &self.back {
-                    self.gl
-                        .bind_framebuffer(Gl::FRAMEBUFFER, Some(&back.framebuffer));
-                    self.gl.viewport(0, 0, width as i32, height as i32);
-                }
+                self.bind_current_render_target();
             }
             (Err(error), _) | (_, Err(error)) => log::error!("{error}"),
         }
@@ -1271,7 +1446,7 @@ impl Context3D for WebGlContext3D {
         let Some(rect) = &self.scissor_rectangle else {
             return true;
         };
-        let Some((width, height)) = self.back_buffer_size() else {
+        let Some((_, width, height, _)) = self.current_render_target() else {
             return false;
         };
 
@@ -1493,6 +1668,32 @@ impl Context3D for WebGlContext3D {
             } => {
                 self.configure_back_buffer(width, height, depth_and_stencil);
             }
+            Context3DCommand::SetRenderToTexture {
+                texture,
+                enable_depth_and_stencil,
+                anti_alias,
+                surface_selector,
+            } => {
+                if anti_alias > 1 {
+                    log::warn!(
+                        "WebGL Stage3D render-to-texture does not support anti-aliasing; using 1 sample"
+                    );
+                }
+                match self.make_texture_render_target(
+                    texture,
+                    enable_depth_and_stencil,
+                    surface_selector,
+                ) {
+                    Ok(target) => {
+                        self.render_to_texture = Some(target);
+                        self.bind_current_render_target();
+                    }
+                    Err(error) => log::error!("{error}"),
+                }
+            }
+            Context3DCommand::SetRenderToBackBuffer => {
+                self.set_render_to_back_buffer();
+            }
             Context3DCommand::Clear {
                 red,
                 green,
@@ -1502,11 +1703,7 @@ impl Context3D for WebGlContext3D {
                 stencil,
                 mask,
             } => {
-                if let Some(back) = &self.back {
-                    self.gl
-                        .bind_framebuffer(Gl::FRAMEBUFFER, Some(&back.framebuffer));
-                    self.gl
-                        .viewport(0, 0, self.width as i32, self.height as i32);
+                if self.bind_current_render_target() {
                     // This GL context is shared with the stage renderer. Reset its
                     // masks so they cannot clip a Context3D clear.
                     self.gl.color_mask(true, true, true, true);
@@ -1894,12 +2091,10 @@ impl Context3D for WebGlContext3D {
     }
 
     fn present(&mut self) {
-        if let (Some(front), Some(back)) = (&mut self.front, &mut self.back) {
-            std::mem::swap(front, back);
-            self.gl
-                .bind_framebuffer(Gl::FRAMEBUFFER, Some(&back.framebuffer));
-            self.gl
-                .viewport(0, 0, self.width as i32, self.height as i32);
+        self.set_render_to_back_buffer();
+        if self.front.is_some() && self.back.is_some() {
+            std::mem::swap(&mut self.front, &mut self.back);
+            self.bind_current_render_target();
             self.buffers_cleared = false;
         }
     }

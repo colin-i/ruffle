@@ -7,7 +7,7 @@ import {
 import { expect } from "chai";
 
 describe("WebGL Stage3D rendering state", () => {
-    it("uploads buffers and applies render state with 2D and cube textures", async () => {
+    it("uploads buffers, applies render state, and renders to textures", async () => {
         await openTest(browser, "integration_tests/stage3d_webgl_clear");
         await browser.execute(() => {
             // Keep the WebGL drawing buffer available for the pixel assertion below.
@@ -102,7 +102,7 @@ describe("WebGL Stage3D rendering state", () => {
             );
             return [...pixel];
         }, canvas);
-        expect(pixel).to.deep.equal([255, 0, 0, 255]);
+        expect(pixel).to.deep.equal([255, 255, 0, 255]);
 
         const drawPixels = await browser.execute(() => (window as any).__stage3dDrawPixels);
         expect(drawPixels.map((draw: any) => draw.center)).to.deep.equal([
@@ -114,10 +114,14 @@ describe("WebGL Stage3D rendering state", () => {
             [0, 0, 255, 255],
             [0, 255, 0, 255],
             [255, 0, 0, 255],
+            [255, 255, 0, 255],
+            [255, 255, 0, 255],
         ]);
         expect(drawPixels[5].scissor).to.deep.equal([255, 0, 0, 255]);
         expect(drawPixels[6].scissor).to.deep.equal([0, 255, 0, 255]);
         expect(drawPixels[7].scissor).to.deep.equal([255, 0, 0, 255]);
+        expect(drawPixels[8].scissor).to.deep.equal([255, 255, 0, 255]);
+        expect(drawPixels[9].scissor).to.deep.equal([255, 255, 0, 255]);
 
         const uploads = await browser.execute(() => (window as any).__stage3dBufferUploads);
         expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 84 });
