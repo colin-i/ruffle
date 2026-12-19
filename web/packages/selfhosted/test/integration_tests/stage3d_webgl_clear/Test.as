@@ -151,12 +151,20 @@ _root.onEnterFrame = function() {
         context3D.drawTriangles(indexBuffer, 0, 1);
         var compressedTexture = context3D.createTexture(4, 4, "compressedAlpha", false, 0);
         var compressedAtf = new flash.utils.ByteArray();
-        var compressedAtfBytes = new Array(
-            65, 84, 70, 0, 0, 0, 5, 2, 2, 1,
-            0, 0, 16, 255, 255, 0, 0, 0, 0, 0, 0,
-            0, 248, 0, 248, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        var compressedAtfBytes = new Array(65, 84, 70, 0, 0, 0, 5, 2, 2, 2);
+        var compressedMipBlocks = new Array(
+            new Array(255, 255, 0, 0, 0, 0, 0, 0, 0, 248, 0, 248, 0, 0, 0, 0),
+            new Array(255, 255, 0, 0, 0, 0, 0, 0, 224, 7, 224, 7, 0, 0, 0, 0)
         );
+        for (var mipLevel = 0; mipLevel < compressedMipBlocks.length;) {
+            compressedAtfBytes.push(0, 0, 16);
+            for (var blockByte = 0; blockByte < 16;) {
+                compressedAtfBytes.push(compressedMipBlocks[mipLevel][blockByte]);
+                blockByte++;
+            }
+            compressedAtfBytes.push(0, 0, 0, 0, 0, 0, 0, 0, 0);
+            mipLevel++;
+        }
         for (var atfByte = 0; atfByte < compressedAtfBytes.length;) {
             compressedAtf.writeByte(compressedAtfBytes[atfByte]);
             atfByte++;
@@ -164,8 +172,9 @@ _root.onEnterFrame = function() {
         compressedTexture.uploadCompressedTextureFromByteArray(compressedAtf, 0);
         context3D.setTextureAt(0, compressedTexture);
         context3D.setProgram(textureProgram);
-        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnearest");
         context3D.setDepthTest(false, "always");
+        textureCoordinates.uploadFromVector(new Array(0, 0, 40, 0, 20, 40), 0, 3);
         context3D.drawTriangles(indexBuffer, 0, 1);
         context3D.clear(0, 0, 1, 1, 1, 0, 7);
         context3D.setRenderToBackBuffer();

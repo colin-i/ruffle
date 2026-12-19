@@ -80,6 +80,7 @@ struct WebGlTextureResource {
     width: u32,
     height: u32,
     streaming_mip_level: Cell<u32>,
+    max_uploaded_mip_level: Cell<u32>,
     is_cube: bool,
     format: Context3DTextureFormat,
 }
@@ -1278,6 +1279,7 @@ impl WebGlContext3D {
             width,
             height,
             streaming_mip_level: Cell::new(streaming_levels),
+            max_uploaded_mip_level: Cell::new(0),
             is_cube,
             format,
         }))
@@ -1949,6 +1951,7 @@ impl Context3D for WebGlContext3D {
             width: 0,
             height: 0,
             streaming_mip_level: Cell::new(0),
+            max_uploaded_mip_level: Cell::new(0),
             is_cube: false,
             format: Context3DTextureFormat::Bgra,
         })
@@ -2356,14 +2359,31 @@ impl Context3D for WebGlContext3D {
                 };
                 if let Err(error) = upload_result {
                     log::error!("WebGL Stage3D texture upload failed: {error:?}");
-                } else if mip_level < dest.streaming_mip_level.get() {
-                    if let Some(gl2) = &self.gl2 {
-                        gl2.tex_parameteri(
-                            binding_target,
-                            Gl2::TEXTURE_BASE_LEVEL,
-                            mip_level as i32,
-                        );
-                        dest.streaming_mip_level.set(mip_level);
+                } else {
+                    if is_dxt5 {
+                        // Compressed textures get no mip levels allocated up front, so
+                        // raise TEXTURE_MAX_LEVEL to the highest uploaded level to keep
+                        // the texture mipmap complete and clamp the sampled LOD to the
+                        // levels that actually have data.
+                        let max_mip_level = dest.max_uploaded_mip_level.get().max(mip_level);
+                        dest.max_uploaded_mip_level.set(max_mip_level);
+                        if let Some(gl2) = &self.gl2 {
+                            gl2.tex_parameteri(
+                                binding_target,
+                                Gl2::TEXTURE_MAX_LEVEL,
+                                max_mip_level as i32,
+                            );
+                        }
+                    }
+                    if mip_level < dest.streaming_mip_level.get() {
+                        if let Some(gl2) = &self.gl2 {
+                            gl2.tex_parameteri(
+                                binding_target,
+                                Gl2::TEXTURE_BASE_LEVEL,
+                                mip_level as i32,
+                            );
+                            dest.streaming_mip_level.set(mip_level);
+                        }
                     }
                 }
                 self.gl.bind_texture(binding_target, previous_texture.as_ref());

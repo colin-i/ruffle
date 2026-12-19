@@ -39,6 +39,34 @@ describe("WebGL Stage3D rendering state", () => {
                         }
                         return originalBufferSubData(target, offset, data);
                     };
+                    const originalCompressedTexImage2D = gl.compressedTexImage2D.bind(gl);
+                    gl.compressedTexImage2D = function (
+                        target: number,
+                        level: number,
+                        internalformat: number,
+                        width: number,
+                        height: number,
+                        border: number,
+                        data: Uint8Array,
+                    ) {
+                        if (internalformat === 0x83f3) {
+                            (window as any).__stage3dCompressedUploads.push({
+                                level,
+                                width,
+                                height,
+                                byteLength: data.byteLength,
+                            });
+                        }
+                        return originalCompressedTexImage2D(
+                            target,
+                            level,
+                            internalformat,
+                            width,
+                            height,
+                            border,
+                            data,
+                        );
+                    };
                     const originalDrawElements = gl.drawElements.bind(gl);
                     gl.drawElements = function (
                         mode: number,
@@ -76,6 +104,7 @@ describe("WebGL Stage3D rendering state", () => {
             };
 
             (window as any).__stage3dBufferUploads = [];
+            (window as any).__stage3dCompressedUploads = [];
             (window as any).__stage3dDrawPixels = [];
 
             window.RufflePlayer ??= {};
@@ -129,7 +158,7 @@ describe("WebGL Stage3D rendering state", () => {
             [255, 0, 0, 255],
             null,
             [255, 255, 0, 255],
-            [255, 0, 0, 255],
+            [0, 255, 0, 255],
             [0, 0, 255, 255],
             [0, 0, 255, 255],
             [0, 255, 0, 255],
@@ -141,7 +170,7 @@ describe("WebGL Stage3D rendering state", () => {
         expect(drawPixels[8].samples).to.be.greaterThan(1);
         expect(drawPixels[8].scissor).to.equal(null);
         expect(drawPixels[9].scissor).to.deep.equal([255, 255, 0, 255]);
-        expect(drawPixels[10].center).to.deep.equal([255, 0, 0, 255]);
+        expect(drawPixels[10].center).to.deep.equal([0, 255, 0, 255]);
         expect(drawPixels[11].center).to.deep.equal([0, 0, 255, 255]);
         expect(drawPixels[12].center).to.deep.equal([0, 0, 255, 255]);
         expect(drawPixels[13].center).to.deep.equal([0, 255, 0, 255]);
@@ -151,6 +180,14 @@ describe("WebGL Stage3D rendering state", () => {
         const uploads = await browser.execute(() => (window as any).__stage3dBufferUploads);
         expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 84 });
         expect(uploads).to.deep.include({ target: 0x8893, offset: 0, byteLength: 6 });
+
+        const compressedUploads = await browser.execute(
+            () => (window as any).__stage3dCompressedUploads,
+        );
+        expect(compressedUploads).to.deep.equal([
+            { level: 0, width: 4, height: 4, byteLength: 16 },
+            { level: 1, width: 2, height: 2, byteLength: 16 },
+        ]);
 
         assertNoMoreTraceOutput(browser, player);
     });
