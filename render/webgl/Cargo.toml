@@ -27,6 +27,6 @@ thiserror = { workspace = true }
 workspace = true
 features = [
     "HtmlCanvasElement", "OesVertexArrayObject", "WebGl2RenderingContext", "WebGlBuffer", "WebglDebugRendererInfo",
-    "WebGlFramebuffer", "WebGlProgram", "WebGlRenderbuffer", "WebGlRenderingContext", "WebGlShader", "WebGlTexture",
-    "WebGlUniformLocation", "WebGlVertexArrayObject",
+    "WebGlFramebuffer", "WebGlProgram", "WebGlRenderbuffer", "WebGlRenderingContext", "WebGlSampler", "WebGlShader",
+    "WebGlTexture", "WebGlUniformLocation", "WebGlVertexArrayObject",
 ]
