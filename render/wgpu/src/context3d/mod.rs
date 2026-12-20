@@ -1166,18 +1166,28 @@ impl Context3D for WgpuContext3D {
                 // BitmapData's gpu texture might be modified before we actually submit
                 // `buffer_command_encoder` to the device.
                 let dest_format = dest.texture.format();
-                let src_bytes_per_row = dest_format.block_copy_size(None).unwrap()
-                    * (source_width / dest_format.block_dimensions().0);
-
-                let rows_per_image = source_height / dest_format.block_dimensions().1;
+                let (block_width, block_height) = dest_format.block_dimensions();
+                // WebGPU/wgpu requires copy extents to be aligned to the compressed block size.
+                // Uploads smaller than one block (e.g. a 2x2 DXT mip level) cannot be represented.
+                if source_width % block_width != 0 || source_height % block_height != 0 {
+                    tracing::warn!(
+                        "Skipping Stage3D texture upload of {}x{} with format {:?}: dimensions are not aligned to the {}x{} block size",
+                        source_width,
+                        source_height,
+                        dest_format,
+                        block_width,
+                        block_height
+                    );
+                    return;
+                }
+                let blocks_wide = source_width.div_ceil(block_width);
+                let rows_per_image = source_height.div_ceil(block_height);
+                let src_bytes_per_row =
+                    dest_format.block_copy_size(None).unwrap() * blocks_wide;
 
                 // Wgpu requires us to pad the image rows to a multiple of COPY_BYTES_PER_ROW_ALIGNMENT
                 let dest_bytes_per_row =
-                    if matches!(dest.texture.format(), wgpu::TextureFormat::Rgba8Unorm) {
-                        (source_width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT)
-                    } else {
-                        src_bytes_per_row
-                    };
+                    src_bytes_per_row.next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
                 let dest_size = dest_bytes_per_row as u64 * rows_per_image as u64;
                 assert!(
                     dest_bytes_per_row >= src_bytes_per_row && dest_size >= source.len() as u64

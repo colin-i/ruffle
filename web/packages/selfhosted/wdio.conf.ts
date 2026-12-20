@@ -19,13 +19,16 @@ let reportLogging = async () => {};
 if (chrome) {
     const args = ["--disable-gpu", "--enable-unsafe-swiftshader"];
     if (headless) {
-        args.push("--headless");
+        args.push("--headless", "--no-sandbox");
     }
     capabilities.push({
         "wdio:maxInstances": maxInstances,
         browserName: "chrome",
         "goog:chromeOptions": {
             args,
+        },
+        "goog:loggingPrefs": {
+            browser: "ALL",
         },
     });
 }

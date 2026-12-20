@@ -146,8 +146,16 @@ describe("WebGL Stage3D rendering state", () => {
         }, canvas);
         expect(pixel).to.deep.equal([0, 255, 0, 255]);
 
+        const expectCloseTo = (actual: number[], expected: number[], tolerance: number) => {
+            expect(actual).to.have.length(4);
+            for (let i = 0; i < 4; i++) {
+                expect(actual[i]).to.be.closeTo(expected[i], tolerance);
+            }
+        };
+
         const drawPixels = await browser.execute(() => (window as any).__stage3dDrawPixels);
-        expect(drawPixels.map((draw: any) => draw.center)).to.deep.equal([
+        const centers = drawPixels.map((draw: any) => draw.center);
+        expect(centers.slice(0, 14)).to.deep.equal([
             [255, 0, 255, 255],
             [255, 0, 255, 255],
             [191, 0, 255, 255],
@@ -162,8 +170,14 @@ describe("WebGL Stage3D rendering state", () => {
             [0, 0, 255, 255],
             [0, 0, 255, 255],
             [0, 255, 0, 255],
-            null,
         ]);
+        // CompressedAlpha ATF texture (real circle.atf data): flat opaque interior
+        // texel and transparent background corner, within DXT5/JPEG-XR rounding.
+        // The transparent corner keeps a dark residual RGB from the ATF block's
+        // color averaging (invisible with alpha blending), but alpha is 0.
+        expectCloseTo(centers[14], [154, 183, 243, 255], 16);
+        expectCloseTo(centers[15], [33, 40, 49, 0], 16);
+        expect(centers[16]).to.equal(null);
         expect(drawPixels[5].scissor).to.deep.equal([255, 0, 0, 255]);
         expect(drawPixels[6].scissor).to.deep.equal([0, 255, 0, 255]);
         expect(drawPixels[7].scissor).to.deep.equal([255, 0, 0, 255]);
@@ -175,7 +189,7 @@ describe("WebGL Stage3D rendering state", () => {
         expect(drawPixels[12].center).to.deep.equal([0, 0, 255, 255]);
         expect(drawPixels[13].center).to.deep.equal([0, 255, 0, 255]);
         expect(drawPixels[13].outside).to.deep.equal([0, 0, 255, 255]);
-        expect(drawPixels[14].samples).to.be.greaterThan(1);
+        expect(drawPixels[16].samples).to.be.greaterThan(1);
 
         const uploads = await browser.execute(() => (window as any).__stage3dBufferUploads);
         expect(uploads).to.deep.include({ target: 0x8892, offset: 0, byteLength: 84 });
@@ -187,7 +201,76 @@ describe("WebGL Stage3D rendering state", () => {
         expect(compressedUploads).to.deep.equal([
             { level: 0, width: 4, height: 4, byteLength: 16 },
             { level: 1, width: 2, height: 2, byteLength: 16 },
+            { level: 0, width: 16, height: 16, byteLength: 256 },
+            { level: 1, width: 8, height: 8, byteLength: 64 },
+            { level: 2, width: 4, height: 4, byteLength: 16 },
         ]);
+
+        assertNoMoreTraceOutput(browser, player);
+    });
+
+    it("renders the same Stage3D scene with the wgpu renderer (WebGL backend)", async () => {
+        await openTest(browser, "integration_tests/stage3d_webgl_clear");
+        // Keep the WebGL drawing buffer readable after present(), so the final
+        // frame can be sampled through a 2D canvas copy below.
+        await browser.execute(() => {
+            const canvasPrototype = HTMLCanvasElement.prototype as any;
+            const originalGetContext = canvasPrototype.getContext;
+            canvasPrototype.getContext = function (
+                this: HTMLCanvasElement,
+                contextId: string,
+                options?: Record<string, unknown>,
+            ) {
+                if (contextId === "webgl" || contextId === "webgl2") {
+                    options = { ...options, preserveDrawingBuffer: true };
+                }
+                return originalGetContext.call(this, contextId, options);
+            };
+        });
+        await browser.execute(() => {
+            window.RufflePlayer ??= {};
+            window.RufflePlayer.config = {
+                ...window.RufflePlayer.config,
+                preferredRenderer: "wgpu-webgl",
+                logLevel: "warn",
+            };
+        });
+        await injectRuffleAndWait(browser);
+        const player = await browser.$("<ruffle-object>").getElement();
+        await playAndMonitor(browser, player, [
+            "object",
+            "Stage3D vertex and index buffer uploads completed",
+            "Stage3D triangle draw completed",
+            "Stage3D clear and present completed",
+        ]);
+
+        // Confirm the player actually selected wgpu-webgl, not a fallback renderer.
+        // NOTE: getLogs returns entries from the whole browser session (both tests),
+        // so check for existence rather than the first "Used renderer" entry.
+        const logs = await browser.getLogs("browser");
+        const usedWgpuWebGl = logs.some((entry) =>
+            entry.message.includes("Used renderer: wgpu-webgl"),
+        );
+        expect(usedWgpuWebGl).to.equal(true);
+
+        // Read the presented frame through a 2D canvas copy (renderer-agnostic).
+        const canvas = await player.shadow$("canvas");
+        const pixel = await browser.execute((element) => {
+            const source = element as HTMLCanvasElement;
+            const copy = document.createElement("canvas");
+            copy.width = source.width;
+            copy.height = source.height;
+            const context = copy.getContext("2d")!;
+            context.drawImage(source, 0, 0);
+            const data = context.getImageData(
+                Math.floor(source.width / 2),
+                Math.floor(source.height / 2),
+                1,
+                1,
+            ).data;
+            return [...data];
+        }, canvas);
+        expect(pixel).to.deep.equal([0, 255, 0, 255]);
 
         assertNoMoreTraceOutput(browser, player);
     });
