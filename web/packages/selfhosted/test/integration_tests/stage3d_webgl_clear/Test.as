@@ -492,6 +492,18 @@ _root.onEnterFrame = function() {
         repeatTexture.uploadCompressedTextureFromByteArray(greenAtf, 0);
         context3D.drawTriangles(indexBuffer, 0, 1);
 
+        // Mipnearest LOD selection: constant UVs produce LOD 0, so the sample
+        // comes from level 0 (red). The UV-sweep draw above (with mipnearest)
+        // selects level 1 (green) through screen-space derivatives instead.
+        context3D.setTextureAt(0, compressedTexture);
+        context3D.setProgram(textureProgram);
+        context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 1, 1));
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnearest");
+        textureCoordinates.uploadFromVector(new Array(0.5, 0.5, 0.5, 0.5, 0.5, 0.5), 0, 3);
+        context3D.setVertexBufferAt(2, textureCoordinates, 0, "float2");
+        context3D.clear(0, 0, 0, 1);
+        context3D.drawTriangles(indexBuffer, 0, 1);
+
         // Restore the final green frame
         context3D.setProgram(program);
         context3D.setProgramConstantsFromVector("fragment", 0, new Array(0, 1, 0, 1));

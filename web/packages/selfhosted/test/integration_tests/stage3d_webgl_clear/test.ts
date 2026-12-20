@@ -199,8 +199,12 @@ describe("WebGL Stage3D rendering state", () => {
         // call on the same texture replaces level 0 content (red -> green)
         expectCloseTo(centers[25], [255, 0, 0, 255], 16);
         expectCloseTo(centers[26], [0, 255, 0, 255], 16);
+        // Mipnearest with constant UVs: LOD 0, so level 0 (red) is sampled.
+        // The UV-sweep draw with mipnearest (draw 10) selects level 1 (green)
+        // through screen-space derivatives instead.
+        expectCloseTo(centers[27], [255, 0, 0, 255], 16);
         // Final restored frame
-        expectCloseTo(centers[27], [0, 255, 0, 255], 16);
+        expectCloseTo(centers[28], [0, 255, 0, 255], 16);
         expect(drawPixels[5].scissor).to.deep.equal([255, 0, 0, 255]);
         expect(drawPixels[6].scissor).to.deep.equal([0, 255, 0, 255]);
         expect(drawPixels[7].scissor).to.deep.equal([255, 0, 0, 255]);
