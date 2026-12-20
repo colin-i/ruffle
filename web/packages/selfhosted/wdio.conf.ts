@@ -19,16 +19,13 @@ let reportLogging = async () => {};
 if (chrome) {
     const args = ["--disable-gpu", "--enable-unsafe-swiftshader"];
     if (headless) {
-        args.push("--headless", "--no-sandbox");
+        args.push("--headless");
     }
     capabilities.push({
         "wdio:maxInstances": maxInstances,
         browserName: "chrome",
         "goog:chromeOptions": {
             args,
-        },
-        "goog:loggingPrefs": {
-            browser: "ALL",
         },
     });
 }
@@ -43,6 +40,7 @@ if (edge) {
         browserName: "MicrosoftEdge",
         "ms:edgeOptions": {
             args,
+            binary: process.env["EDGE_BINARY"] || undefined,
         },
     });
 }

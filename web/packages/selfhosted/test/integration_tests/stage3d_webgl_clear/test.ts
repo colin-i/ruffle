@@ -237,6 +237,20 @@ describe("WebGL Stage3D rendering state", () => {
 
     it("renders the same Stage3D scene with the wgpu renderer (WebGL backend)", async () => {
         await openTest(browser, "integration_tests/stage3d_webgl_clear");
+        // Capture console output in a browser-agnostic way (browser.getLogs
+        // depends on vendor-specific loggingPrefs configuration).
+        await browser.execute(() => {
+            const w = window as any;
+            const c = console as any;
+            w.__testLogs = [];
+            for (const level of ["log", "info", "warn", "error"]) {
+                const original = c[level].bind(c);
+                c[level] = (...args: any[]) => {
+                    w.__testLogs.push(args.map(String).join(" "));
+                    original(...args);
+                };
+            }
+        });
         // Keep the WebGL drawing buffer readable after present(), so the final
         // frame can be sampled through a 2D canvas copy below.
         await browser.execute(() => {
@@ -271,11 +285,11 @@ describe("WebGL Stage3D rendering state", () => {
         ]);
 
         // Confirm the player actually selected wgpu-webgl, not a fallback renderer.
-        // NOTE: getLogs returns entries from the whole browser session (both tests),
-        // so check for existence rather than the first "Used renderer" entry.
-        const logs = await browser.getLogs("browser");
-        const usedWgpuWebGl = logs.some((entry) =>
-            entry.message.includes("Used renderer: wgpu-webgl"),
+        const logs: string[] = await browser.execute(
+            () => (window as any).__testLogs ?? [],
+        );
+        const usedWgpuWebGl = logs.some((message) =>
+            message.includes("Used renderer: wgpu-webgl"),
         );
         expect(usedWgpuWebGl).to.equal(true);
 
