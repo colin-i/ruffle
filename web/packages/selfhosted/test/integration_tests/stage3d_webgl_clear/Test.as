@@ -314,6 +314,163 @@ _root.onEnterFrame = function() {
         context3D.setStencilActions("none", "always", "keep", "keep", "keep");
         context3D.setProgramConstantsFromVector("fragment", 0, new Array(0, 1, 0, 1));
         context3D.drawTriangles(indexBuffer, 0, 1);
+        // --- Cubemaps and streaming levels ---
+        context3D.configureBackBuffer(100, 100, 0, true);
+        context3D.clear(0, 0, 1, 1, 1, 0, 7);
+
+        // Compressed cubemap: six faces with distinct solid colors (JPEG-XR ATF)
+        var coloredCubeAtfBytes = new Array(
+            65, 84, 70, 0, 5, 32, 128, 0, 0, 1, 0, 0, 214, 73, 73, 188,
+            1, 32, 0, 0, 0, 36, 195, 221, 111, 3, 78, 254, 75, 177, 133, 61,
+            119, 118, 141, 201, 13, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 1,
+            188, 1, 0, 16, 0, 0, 0, 8, 0, 0, 0, 2, 188, 4, 0, 1,
+            0, 0, 0, 0, 0, 0, 0, 128, 188, 4, 0, 1, 0, 0, 0, 1,
+            0, 0, 0, 129, 188, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0, 130,
+            188, 11, 0, 1, 0, 0, 0, 0, 0, 192, 66, 131, 188, 11, 0, 1,
+            0, 0, 0, 0, 0, 192, 66, 192, 188, 4, 0, 1, 0, 0, 0, 134,
+            0, 0, 0, 193, 188, 4, 0, 1, 0, 0, 0, 80, 0, 0, 0, 0,
+            0, 0, 0, 87, 77, 80, 72, 79, 84, 79, 0, 17, 69, 192, 113, 0,
+            0, 0, 0, 112, 0, 203, 139, 139, 140, 184, 184, 184, 203, 139, 139, 128,
+            0, 1, 0, 0, 0, 8, 0, 35, 255, 255, 0, 0, 1, 1, 129, 161,
+            145, 152, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+            3, 71, 32, 0, 0, 214, 73, 73, 188, 1, 32, 0, 0, 0, 36, 195,
+            221, 111, 3, 78, 254, 75, 177, 133, 61, 119, 118, 141, 201, 13, 0, 0,
+            0, 0, 0, 0, 0, 0, 8, 0, 1, 188, 1, 0, 16, 0, 0, 0,
+            8, 0, 0, 0, 2, 188, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+            128, 188, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0, 129, 188, 4, 0,
+            1, 0, 0, 0, 1, 0, 0, 0, 130, 188, 11, 0, 1, 0, 0, 0,
+            0, 0, 192, 66, 131, 188, 11, 0, 1, 0, 0, 0, 0, 0, 192, 66,
+            192, 188, 4, 0, 1, 0, 0, 0, 134, 0, 0, 0, 193, 188, 4, 0,
+            1, 0, 0, 0, 80, 0, 0, 0, 0, 0, 0, 0, 87, 77, 80, 72,
+            79, 84, 79, 0, 17, 69, 192, 113, 0, 0, 0, 0, 112, 0, 203, 139,
+            139, 140, 184, 184, 184, 203, 139, 139, 128, 0, 1, 0, 0, 0, 8, 0,
+            35, 255, 255, 0, 0, 1, 1, 128, 6, 64, 0, 0, 0, 1, 2, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 71, 32, 0, 0, 214, 73,
+            73, 188, 1, 32, 0, 0, 0, 36, 195, 221, 111, 3, 78, 254, 75, 177,
+            133, 61, 119, 118, 141, 201, 13, 0, 0, 0, 0, 0, 0, 0, 0, 8,
+            0, 1, 188, 1, 0, 16, 0, 0, 0, 8, 0, 0, 0, 2, 188, 4,
+            0, 1, 0, 0, 0, 0, 0, 0, 0, 128, 188, 4, 0, 1, 0, 0,
+            0, 1, 0, 0, 0, 129, 188, 4, 0, 1, 0, 0, 0, 1, 0, 0,
+            0, 130, 188, 11, 0, 1, 0, 0, 0, 0, 0, 192, 66, 131, 188, 11,
+            0, 1, 0, 0, 0, 0, 0, 192, 66, 192, 188, 4, 0, 1, 0, 0,
+            0, 134, 0, 0, 0, 193, 188, 4, 0, 1, 0, 0, 0, 80, 0, 0,
+            0, 0, 0, 0, 0, 87, 77, 80, 72, 79, 84, 79, 0, 17, 69, 192,
+            113, 0, 0, 0, 0, 112, 0, 203, 139, 139, 140, 184, 184, 184, 203, 139,
+            139, 128, 0, 1, 0, 0, 0, 8, 0, 35, 255, 255, 0, 0, 1, 1,
+            129, 161, 145, 144, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 1, 3, 71, 32, 0, 0, 214, 73, 73, 188, 1, 32, 0, 0, 0,
+            36, 195, 221, 111, 3, 78, 254, 75, 177, 133, 61, 119, 118, 141, 201, 13,
+            0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 1, 188, 1, 0, 16, 0,
+            0, 0, 8, 0, 0, 0, 2, 188, 4, 0, 1, 0, 0, 0, 0, 0,
+            0, 0, 128, 188, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0, 129, 188,
+            4, 0, 1, 0, 0, 0, 1, 0, 0, 0, 130, 188, 11, 0, 1, 0,
+            0, 0, 0, 0, 192, 66, 131, 188, 11, 0, 1, 0, 0, 0, 0, 0,
+            192, 66, 192, 188, 4, 0, 1, 0, 0, 0, 134, 0, 0, 0, 193, 188,
+            4, 0, 1, 0, 0, 0, 80, 0, 0, 0, 0, 0, 0, 0, 87, 77,
+            80, 72, 79, 84, 79, 0, 17, 69, 192, 113, 0, 0, 0, 0, 112, 0,
+            203, 139, 139, 140, 184, 184, 184, 203, 139, 139, 128, 0, 1, 0, 0, 0,
+            8, 0, 35, 255, 255, 0, 0, 1, 1, 129, 129, 129, 152, 0, 0, 1,
+            2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 71, 32, 0, 0,
+            214, 73, 73, 188, 1, 32, 0, 0, 0, 36, 195, 221, 111, 3, 78, 254,
+            75, 177, 133, 61, 119, 118, 141, 201, 13, 0, 0, 0, 0, 0, 0, 0,
+            0, 8, 0, 1, 188, 1, 0, 16, 0, 0, 0, 8, 0, 0, 0, 2,
+            188, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 128, 188, 4, 0, 1,
+            0, 0, 0, 1, 0, 0, 0, 129, 188, 4, 0, 1, 0, 0, 0, 1,
+            0, 0, 0, 130, 188, 11, 0, 1, 0, 0, 0, 0, 0, 192, 66, 131,
+            188, 11, 0, 1, 0, 0, 0, 0, 0, 192, 66, 192, 188, 4, 0, 1,
+            0, 0, 0, 134, 0, 0, 0, 193, 188, 4, 0, 1, 0, 0, 0, 80,
+            0, 0, 0, 0, 0, 0, 0, 87, 77, 80, 72, 79, 84, 79, 0, 17,
+            69, 192, 113, 0, 0, 0, 0, 112, 0, 203, 139, 139, 140, 184, 184, 184,
+            203, 139, 139, 128, 0, 1, 0, 0, 0, 8, 0, 35, 255, 255, 0, 0,
+            1, 1, 128, 6, 96, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 1, 3, 71, 32, 0, 0, 214, 73, 73, 188, 1, 32, 0,
+            0, 0, 36, 195, 221, 111, 3, 78, 254, 75, 177, 133, 61, 119, 118, 141,
+            201, 13, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 1, 188, 1, 0,
+            16, 0, 0, 0, 8, 0, 0, 0, 2, 188, 4, 0, 1, 0, 0, 0,
+            0, 0, 0, 0, 128, 188, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+            129, 188, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0, 130, 188, 11, 0,
+            1, 0, 0, 0, 0, 0, 192, 66, 131, 188, 11, 0, 1, 0, 0, 0,
+            0, 0, 192, 66, 192, 188, 4, 0, 1, 0, 0, 0, 134, 0, 0, 0,
+            193, 188, 4, 0, 1, 0, 0, 0, 80, 0, 0, 0, 0, 0, 0, 0,
+            87, 77, 80, 72, 79, 84, 79, 0, 17, 69, 192, 113, 0, 0, 0, 0,
+            112, 0, 203, 139, 139, 140, 184, 184, 184, 203, 139, 139, 128, 0, 1, 0,
+            0, 0, 8, 0, 35, 255, 255, 0, 0, 1, 1, 129, 129, 129, 144, 0,
+            0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 71, 32
+        );
+        var coloredCubeAtf = new flash.utils.ByteArray();
+        for (var ccIndex = 0; ccIndex < coloredCubeAtfBytes.length;) {
+            coloredCubeAtf.writeByte(coloredCubeAtfBytes[ccIndex]);
+            ccIndex++;
+        }
+        var coloredAtfCubeTexture = context3D.createCubeTexture(1, "bgra", false, 0);
+        coloredAtfCubeTexture.uploadCompressedTextureFromByteArray(coloredCubeAtf, 0);
+        context3D.setTextureAt(0, coloredAtfCubeTexture);
+        var cubeProgram = context3D.createProgram();
+        var cubeFragmentShader = new Array();
+        for (var cubeShaderByte = 0; cubeShaderByte < textureFragmentShader.length;) {
+            cubeFragmentShader[cubeShaderByte] = textureFragmentShader[cubeShaderByte];
+            cubeShaderByte++;
+        }
+        cubeFragmentShader[28] = 16;
+        cubeProgram.upload(textureVertexShader, cubeFragmentShader);
+        context3D.setProgram(cubeProgram);
+        var cubeDirectionBuffer = context3D.createVertexBuffer(3, 6, "dynamicDraw");
+        context3D.setVertexBufferAt(0, cubeDirectionBuffer, 0, "float3");
+        context3D.setVertexBufferAt(2, cubeDirectionBuffer, 3, "float3");
+        var cubeDirections = new Array(1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1);
+        for (var sampleFace = 0; sampleFace < 6;) {
+            var directionX = cubeDirections[sampleFace * 3];
+            var directionY = cubeDirections[sampleFace * 3 + 1];
+            var directionZ = cubeDirections[sampleFace * 3 + 2];
+            cubeDirectionBuffer.uploadFromVector(new Array(
+                -1, -1, 0, directionX, directionY, directionZ,
+                1, -1, 0, directionX, directionY, directionZ,
+                0, 1, 0, directionX, directionY, directionZ
+            ), 0, 3);
+            context3D.clear(0, 0, 0, 1);
+            context3D.drawTriangles(indexBuffer, 0, 1);
+            sampleFace++;
+        }
+
+        // Bisect: sample the bitmap-uploaded cubeTexture with the same program/directions
+        context3D.setTextureAt(0, cubeTexture);
+        for (var sampleFace2 = 0; sampleFace2 < 6;) {
+            var directionX2 = cubeDirections[sampleFace2 * 3];
+            var directionY2 = cubeDirections[sampleFace2 * 3 + 1];
+            var directionZ2 = cubeDirections[sampleFace2 * 3 + 2];
+            cubeDirectionBuffer.uploadFromVector(new Array(
+                -1, -1, 0, directionX2, directionY2, directionZ2,
+                1, -1, 0, directionX2, directionY2, directionZ2,
+                0, 1, 0, directionX2, directionY2, directionZ2
+            ), 0, 3);
+            context3D.clear(0, 0, 0, 1);
+            context3D.drawTriangles(indexBuffer, 0, 1);
+            sampleFace2++;
+        }
+
+        // Streaming levels: base mip level follows uploads
+        var streamingTexture = context3D.createTexture(4, 4, "bgra", false, 1);
+        streamingTexture.uploadFromBitmapData(new flash.display.BitmapData(2, 2, false, 0xFF00FF00), 1);
+        context3D.setTextureAt(0, streamingTexture);
+        context3D.setProgram(textureProgram);
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
+        textureCoordinates.uploadFromVector(new Array(0.5, 0.5, 0.5, 0.5, 0.5, 0.5), 0, 3);
+        context3D.setVertexBufferAt(2, textureCoordinates, 0, "float2");
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        streamingTexture.uploadFromBitmapData(new flash.display.BitmapData(4, 4, false, 0xFFFF0000), 0);
+        context3D.drawTriangles(indexBuffer, 0, 1);
+
+        // Restore the final green frame
+        context3D.setProgram(program);
+        context3D.setProgramConstantsFromVector("fragment", 0, new Array(0, 1, 0, 1));
+        context3D.drawTriangles(indexBuffer, 0, 1);
+
         trace("Stage3D triangle draw completed");
         context3D.present();
         trace("Stage3D clear and present completed");

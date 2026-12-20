@@ -155,6 +155,7 @@ describe("WebGL Stage3D rendering state", () => {
 
         const drawPixels = await browser.execute(() => (window as any).__stage3dDrawPixels);
         const centers = drawPixels.map((draw: any) => draw.center);
+        console.log("centers debug:", JSON.stringify(centers));
         expect(centers.slice(0, 14)).to.deep.equal([
             [255, 0, 255, 255],
             [255, 0, 255, 255],
@@ -178,6 +179,25 @@ describe("WebGL Stage3D rendering state", () => {
         expectCloseTo(centers[14], [154, 183, 243, 255], 16);
         expectCloseTo(centers[15], [33, 40, 49, 0], 16);
         expect(centers[16]).to.equal(null);
+        // Compressed cubemap: six faces sampled in +X,-X,+Y,-Y,+Z,-Z order
+        const cubemapFaceChecks: Array<(c: number[]) => boolean> = [
+            (c) => c[0] > 200 && c[1] < 64 && c[2] < 64, // +X: red
+            (c) => c[1] > 200 && c[0] < 64 && c[2] < 64, // -X: green
+            (c) => c[2] > 200 && c[0] < 64 && c[1] < 64, // +Y: blue
+            (c) => c[0] > 200 && c[1] > 200 && c[2] < 64, // -Y: yellow
+            (c) => c[0] > 200 && c[2] > 200 && c[1] < 64, // +Z: magenta
+            (c) => c[1] > 200 && c[2] > 200 && c[0] < 64, // -Z: cyan
+        ];
+        cubemapFaceChecks.forEach((check, face) => {
+            expect(check(centers[17 + face]), `cubemap face ${face}`).to.equal(
+                true,
+            );
+        });
+        // Streaming levels: base level 1 (green), then lowered to level 0 (red)
+        expectCloseTo(centers[23], [0, 255, 0, 255], 16);
+        expectCloseTo(centers[24], [255, 0, 0, 255], 16);
+        // Final restored frame
+        expectCloseTo(centers[25], [0, 255, 0, 255], 16);
         expect(drawPixels[5].scissor).to.deep.equal([255, 0, 0, 255]);
         expect(drawPixels[6].scissor).to.deep.equal([0, 255, 0, 255]);
         expect(drawPixels[7].scissor).to.deep.equal([255, 0, 0, 255]);
