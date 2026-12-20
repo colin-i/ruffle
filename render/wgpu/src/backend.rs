@@ -330,16 +330,19 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
 
         let uniform_buffer = uniform_buffer.finish(
             &self.descriptors.device,
+            &self.descriptors.queue,
             create_debug_label!("Shape {} uniforms", shape_id),
             wgpu::BufferUsages::UNIFORM,
         );
         let vertex_buffer = vertex_buffer.finish(
             &self.descriptors.device,
+            &self.descriptors.queue,
             create_debug_label!("Shape {} vertices", shape_id),
             wgpu::BufferUsages::VERTEX,
         );
         let index_buffer = index_buffer.finish(
             &self.descriptors.device,
+            &self.descriptors.queue,
             create_debug_label!("Shape {} indices", shape_id),
             wgpu::BufferUsages::INDEX,
         );

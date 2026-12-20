@@ -57,6 +57,11 @@ if (firefox) {
         browserName: "firefox",
         "moz:firefoxOptions": {
             args,
+            binary: process.env["FIREFOX_BINARY"] || undefined,
+            prefs: {
+                // WebGPU is still preference-gated on Linux Firefox.
+                "dom.webgpu.enabled": true,
+            },
         },
     });
 }

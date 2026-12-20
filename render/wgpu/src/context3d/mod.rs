@@ -1196,30 +1196,28 @@ impl Context3D for WgpuContext3D {
                 let texture_buffer = self.descriptors.device.create_buffer(&BufferDescriptor {
                     label: None,
                     size: dest_size,
-                    usage: BufferUsages::COPY_SRC,
-                    mapped_at_creation: true,
+                    usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
                 });
 
-                let mut texture_buffer_view = texture_buffer
-                    .slice(..)
-                    .get_mapped_range_mut()
-                    .expect("Texture buffer must be mappable");
+                // Chrome/Dawn fails `createBuffer` with `mappedAtCreation == true`
+                // even for small buffers, so upload through `writeBuffer` instead
+                // of mapping the buffer. `dest_bytes_per_row` is a multiple of
+                // COPY_BYTES_PER_ROW_ALIGNMENT (256), hence `dest_size` satisfies
+                // writeBuffer's 4-byte alignment requirement.
+                let mut padded_source = vec![0; dest_size as usize];
                 if dest_bytes_per_row == src_bytes_per_row {
                     // No padding, we can copy everything in one go.
-                    texture_buffer_view.copy_from_slice(source);
+                    padded_source[..source.len()].copy_from_slice(source);
                 } else {
                     // Copy row by row.
                     for (row, src) in source.chunks_exact(src_bytes_per_row as usize).enumerate() {
                         let row_start = row * dest_bytes_per_row as usize;
-                        let (mut dest, mut padding) = texture_buffer_view
-                            .slice(row_start..row_start + dest_bytes_per_row as usize)
-                            .split_at(src_bytes_per_row as usize);
-                        dest.copy_from_slice(src);
-                        padding.fill(0);
+                        padded_source[row_start..row_start + src_bytes_per_row as usize]
+                            .copy_from_slice(src);
                     }
                 }
-                drop(texture_buffer_view);
-                texture_buffer.unmap();
+                self.descriptors.queue.write_buffer(&texture_buffer, 0, &padded_source);
 
                 self.buffer_command_encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {

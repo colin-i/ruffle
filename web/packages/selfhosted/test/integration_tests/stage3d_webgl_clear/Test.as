@@ -420,6 +420,9 @@ _root.onEnterFrame = function() {
         cubeFragmentShader[28] = 16;
         cubeProgram.upload(textureVertexShader, cubeFragmentShader);
         context3D.setProgram(cubeProgram);
+        // The fragment shader multiplies the sample by fc0; reset it to white
+        // (it may still hold the green solid color from the MSAA draw above).
+        context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 1, 1));
         var cubeDirectionBuffer = context3D.createVertexBuffer(3, 6, "dynamicDraw");
         context3D.setVertexBufferAt(0, cubeDirectionBuffer, 0, "float3");
         context3D.setVertexBufferAt(2, cubeDirectionBuffer, 3, "float3");
@@ -438,32 +441,55 @@ _root.onEnterFrame = function() {
             sampleFace++;
         }
 
-        // Bisect: sample the bitmap-uploaded cubeTexture with the same program/directions
-        context3D.setTextureAt(0, cubeTexture);
-        for (var sampleFace2 = 0; sampleFace2 < 6;) {
-            var directionX2 = cubeDirections[sampleFace2 * 3];
-            var directionY2 = cubeDirections[sampleFace2 * 3 + 1];
-            var directionZ2 = cubeDirections[sampleFace2 * 3 + 2];
-            cubeDirectionBuffer.uploadFromVector(new Array(
-                -1, -1, 0, directionX2, directionY2, directionZ2,
-                1, -1, 0, directionX2, directionY2, directionZ2,
-                0, 1, 0, directionX2, directionY2, directionZ2
-            ), 0, 3);
-            context3D.clear(0, 0, 0, 1);
-            context3D.drawTriangles(indexBuffer, 0, 1);
-            sampleFace2++;
-        }
-
         // Streaming levels: base mip level follows uploads
         var streamingTexture = context3D.createTexture(4, 4, "bgra", false, 1);
         streamingTexture.uploadFromBitmapData(new flash.display.BitmapData(2, 2, false, 0xFF00FF00), 1);
         context3D.setTextureAt(0, streamingTexture);
         context3D.setProgram(textureProgram);
+        context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 1, 1));
         context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
         textureCoordinates.uploadFromVector(new Array(0.5, 0.5, 0.5, 0.5, 0.5, 0.5), 0, 3);
         context3D.setVertexBufferAt(2, textureCoordinates, 0, "float2");
         context3D.drawTriangles(indexBuffer, 0, 1);
         streamingTexture.uploadFromBitmapData(new flash.display.BitmapData(4, 4, false, 0xFFFF0000), 0);
+        context3D.drawTriangles(indexBuffer, 0, 1);
+
+        // Repeated compressed upload: a second uploadCompressedTextureFromByteArray
+        // call on the same texture replaces the level 0 content (red -> green).
+        // Both ATFs are version-0 RawCompressedAlpha (format 5), 4x4, single mip,
+        // with one solid opaque DXT5 block (0xF800 red / 0x07E0 green).
+        var repeatAtfHeader = new Array(65, 84, 70, 0, 0, 0, 5, 2, 2, 1);
+        var redDxt5Block = new Array(255, 255, 0, 0, 0, 0, 0, 0, 0, 248, 0, 248, 0, 0, 0, 0);
+        var greenDxt5Block = new Array(255, 255, 0, 0, 0, 0, 0, 0, 224, 7, 224, 7, 0, 0, 0, 0);
+        var redAtfBytes = repeatAtfHeader.slice();
+        var greenAtfBytes = repeatAtfHeader.slice();
+        redAtfBytes.push(0, 0, 16);
+        greenAtfBytes.push(0, 0, 16);
+        for (var blockIndex = 0; blockIndex < 16;) {
+            redAtfBytes.push(redDxt5Block[blockIndex]);
+            greenAtfBytes.push(greenDxt5Block[blockIndex]);
+            blockIndex++;
+        }
+        redAtfBytes.push(0, 0, 0, 0, 0, 0, 0, 0, 0);
+        greenAtfBytes.push(0, 0, 0, 0, 0, 0, 0, 0, 0);
+        var redAtf = new flash.utils.ByteArray();
+        var greenAtf = new flash.utils.ByteArray();
+        for (var repeatIndex = 0; repeatIndex < redAtfBytes.length;) {
+            redAtf.writeByte(redAtfBytes[repeatIndex]);
+            greenAtf.writeByte(greenAtfBytes[repeatIndex]);
+            repeatIndex++;
+        }
+        var repeatTexture = context3D.createTexture(4, 4, "compressedAlpha", false, 0);
+        repeatTexture.uploadCompressedTextureFromByteArray(redAtf, 0);
+        context3D.setTextureAt(0, repeatTexture);
+        context3D.setProgram(textureProgram);
+        context3D.setProgramConstantsFromVector("fragment", 0, new Array(1, 1, 1, 1));
+        context3D.setSamplerStateAt(0, "clamp", "nearest", "mipnone");
+        textureCoordinates.uploadFromVector(new Array(0.5, 0.5, 0.5, 0.5, 0.5, 0.5), 0, 3);
+        context3D.setVertexBufferAt(2, textureCoordinates, 0, "float2");
+        context3D.clear(0, 0, 0, 1);
+        context3D.drawTriangles(indexBuffer, 0, 1);
+        repeatTexture.uploadCompressedTextureFromByteArray(greenAtf, 0);
         context3D.drawTriangles(indexBuffer, 0, 1);
 
         // Restore the final green frame

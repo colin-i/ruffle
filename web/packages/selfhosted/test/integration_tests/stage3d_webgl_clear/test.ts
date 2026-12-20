@@ -155,7 +155,6 @@ describe("WebGL Stage3D rendering state", () => {
 
         const drawPixels = await browser.execute(() => (window as any).__stage3dDrawPixels);
         const centers = drawPixels.map((draw: any) => draw.center);
-        console.log("centers debug:", JSON.stringify(centers));
         expect(centers.slice(0, 14)).to.deep.equal([
             [255, 0, 255, 255],
             [255, 0, 255, 255],
@@ -196,8 +195,12 @@ describe("WebGL Stage3D rendering state", () => {
         // Streaming levels: base level 1 (green), then lowered to level 0 (red)
         expectCloseTo(centers[23], [0, 255, 0, 255], 16);
         expectCloseTo(centers[24], [255, 0, 0, 255], 16);
+        // Repeated compressed upload: a second uploadCompressedTextureFromByteArray
+        // call on the same texture replaces level 0 content (red -> green)
+        expectCloseTo(centers[25], [255, 0, 0, 255], 16);
+        expectCloseTo(centers[26], [0, 255, 0, 255], 16);
         // Final restored frame
-        expectCloseTo(centers[25], [0, 255, 0, 255], 16);
+        expectCloseTo(centers[27], [0, 255, 0, 255], 16);
         expect(drawPixels[5].scissor).to.deep.equal([255, 0, 0, 255]);
         expect(drawPixels[6].scissor).to.deep.equal([0, 255, 0, 255]);
         expect(drawPixels[7].scissor).to.deep.equal([255, 0, 0, 255]);
@@ -224,6 +227,9 @@ describe("WebGL Stage3D rendering state", () => {
             { level: 0, width: 16, height: 16, byteLength: 256 },
             { level: 1, width: 8, height: 8, byteLength: 64 },
             { level: 2, width: 4, height: 4, byteLength: 16 },
+            // Repeated compressed upload scenario: red then green level 0
+            { level: 0, width: 4, height: 4, byteLength: 16 },
+            { level: 0, width: 4, height: 4, byteLength: 16 },
         ]);
 
         assertNoMoreTraceOutput(browser, player);
