@@ -55,6 +55,7 @@ pub(crate) struct NagaBuilder<'a> {
     pub(crate) fragment_depth_dest: Option<Handle<Expression>>,
 
     pub(crate) shader_config: ShaderConfig<'a>,
+    pub(crate) convert_vertex_z: bool,
 
     // Whenever we read from a vertex attribute in a vertex shader
     // for the first time,we fill in the corresponding index
@@ -567,12 +568,21 @@ impl<'a> NagaBuilder<'a> {
         parsed: &ParsedBytecode,
         vertex_attributes: &[Option<VertexAttributeFormat>; MAX_VERTEX_ATTRIBUTES],
     ) -> Result<Module> {
+        Self::build_module_with_options(parsed, vertex_attributes, false)
+    }
+
+    pub fn build_module_with_options(
+        parsed: &ParsedBytecode,
+        vertex_attributes: &[Option<VertexAttributeFormat>; MAX_VERTEX_ATTRIBUTES],
+        convert_vertex_z: bool,
+    ) -> Result<Module> {
         let mut builder = NagaBuilder::new(ShaderConfig {
             shader_type: parsed.shader_type,
             vertex_attributes,
             version: parsed.version,
             writes_fragment_depth: parsed.writes_fragment_depth,
         });
+        builder.convert_vertex_z = convert_vertex_z;
 
         for (opcode, dest, source1, source2) in &parsed.operations {
             builder.process_opcode(opcode, dest, source1, source2)?;
@@ -850,6 +860,7 @@ impl<'a> NagaBuilder<'a> {
             dest,
             fragment_depth_dest,
             shader_config,
+            convert_vertex_z: false,
             vertex_input_expressions: vec![],
             varying_registers: Default::default(),
             return_type,
@@ -1285,6 +1296,61 @@ impl<'a> NagaBuilder<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Converts a Flash clip-space position to WebGPU's clip-space Z range.
+    /// The GLSL backend applies the inverse conversion for OpenGL, preserving
+    /// the original Flash Z value there as well.
+    pub(crate) fn convert_vertex_position_to_webgpu(
+        &mut self,
+        position: Handle<Expression>,
+    ) -> Handle<Expression> {
+        let x = self.evaluate_expr(Expression::AccessIndex {
+            base: position,
+            index: 0,
+        });
+        let y = self.evaluate_expr(Expression::AccessIndex {
+            base: position,
+            index: 1,
+        });
+        let z = self.evaluate_expr(Expression::AccessIndex {
+            base: position,
+            index: 2,
+        });
+        let w = self.evaluate_expr(Expression::AccessIndex {
+            base: position,
+            index: 3,
+        });
+        let z_plus_w = self.evaluate_expr(Expression::Binary {
+            op: BinaryOperator::Add,
+            left: z,
+            right: w,
+        });
+        let half_expr = self.module.global_expressions.append(
+            Expression::Literal(Literal::F32(0.5)),
+            Span::UNDEFINED,
+        );
+        let half_constant = self.module.constants.append(
+            Constant {
+                name: None,
+                ty: self.f32_type,
+                init: half_expr,
+            },
+            Span::UNDEFINED,
+        );
+        let half = self
+            .func
+            .expressions
+            .append(Expression::Constant(half_constant), Span::UNDEFINED);
+        let converted_z = self.evaluate_expr(Expression::Binary {
+            op: BinaryOperator::Multiply,
+            left: z_plus_w,
+            right: half,
+        });
+        self.evaluate_expr(Expression::Compose {
+            ty: self.vec4f,
+            components: vec![x, y, converted_z, w],
+        })
     }
 
     /// Creates a `Statement::Emit` covering `expr`

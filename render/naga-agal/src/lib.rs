@@ -188,6 +188,16 @@ pub fn agal_to_naga(
     NagaBuilder::build_module(parsed, vertex_attributes)
 }
 
+/// Compiles a shader with Flash clip-space Z converted to WebGPU clip space.
+/// This is intended for the wgpu renderer; the WebGL renderer keeps the
+/// original Flash coordinate space.
+pub fn agal_to_naga_with_webgpu_clip_space(
+    parsed: &ParsedBytecode,
+    vertex_attributes: &[Option<VertexAttributeFormat>; MAX_VERTEX_ATTRIBUTES],
+) -> Result<Module, Error> {
+    NagaBuilder::build_module_with_options(parsed, vertex_attributes, true)
+}
+
 pub fn extract_sampler_configs(
     parsed: &ParsedBytecode,
 ) -> Result<[Option<SamplerConfig>; MAX_TEXTURES], AgalError> {

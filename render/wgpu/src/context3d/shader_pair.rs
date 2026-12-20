@@ -62,8 +62,10 @@ impl ShaderPairAgal {
         let mut error = None;
         RefMut::filter_map(compiled, |compiled| {
             let result = compiled.try_get_or_insert_mut_with_key(data, |data| {
-                let vertex_naga_module =
-                    naga_agal::agal_to_naga(&self.vertex_shader, &data.vertex_attributes)?;
+                let vertex_naga_module = naga_agal::agal_to_naga_with_webgpu_clip_space(
+                    &self.vertex_shader,
+                    &data.vertex_attributes,
+                )?;
                 let vertex_module =
                     descriptors
                         .device

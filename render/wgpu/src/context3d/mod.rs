@@ -903,6 +903,8 @@ impl Context3D for WgpuContext3D {
                 anti_alias,
                 surface_selector,
             } => {
+                let texture_wrapper =
+                    <dyn Any>::downcast_ref::<TextureWrapper>(texture.as_ref()).unwrap();
                 let mut sample_count = anti_alias;
                 if sample_count == 0 {
                     sample_count = 1;
@@ -914,16 +916,21 @@ impl Context3D for WgpuContext3D {
                             self.descriptors.adapter.get_info().backend,
                             wgpu::Backend::Gl
                         )
+                        && (texture_wrapper.texture.dimension()
+                            != wgpu::TextureDimension::D2
+                            || texture_wrapper.texture.depth_or_array_layers() != 1)
                     {
                         tracing::warn!(
-                            "Context.setRenderToTexture with antiAlias > 1 is not yet supported on WebGL"
+                            "Context.setRenderToTexture with antiAlias > 1 is only supported for single-layer 2D textures on WebGL"
                         );
                         sample_count = 1;
                     }
                 }
-
-                let texture_wrapper =
-                    <dyn Any>::downcast_ref::<TextureWrapper>(texture.as_ref()).unwrap();
+                sample_count = supported_sample_count(
+                    &self.descriptors.adapter,
+                    sample_count,
+                    texture_wrapper.texture.format(),
+                );
                 self.current_texture_size = Some(Extent3d {
                     width: texture_wrapper.texture.width(),
                     height: texture_wrapper.texture.height(),
@@ -958,9 +965,9 @@ impl Context3D for WgpuContext3D {
                                 dimension: texture_wrapper.texture.dimension(),
                                 format: texture_wrapper.texture.format(),
                                 view_formats: &[texture_wrapper.texture.format()],
-                                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                                    | wgpu::TextureUsages::COPY_SRC
-                                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                                // The MSAA texture is only a render attachment.
+                                // The resolve target is the sampled texture below.
+                                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                             });
 
                     self.current_texture_resolve_view =
@@ -1167,85 +1174,112 @@ impl Context3D for WgpuContext3D {
                 // `buffer_command_encoder` to the device.
                 let dest_format = dest.texture.format();
                 let (block_width, block_height) = dest_format.block_dimensions();
-                // WebGPU/wgpu requires copy extents to be aligned to the compressed block size.
-                // Uploads smaller than one block (e.g. a 2x2 DXT mip level) cannot be represented.
-                if source_width % block_width != 0 || source_height % block_height != 0 {
-                    tracing::warn!(
-                        "Skipping Stage3D texture upload of {}x{} with format {:?}: dimensions are not aligned to the {}x{} block size",
-                        source_width,
-                        source_height,
-                        dest_format,
-                        block_width,
-                        block_height
-                    );
-                    return;
-                }
-                let blocks_wide = source_width.div_ceil(block_width);
-                let rows_per_image = source_height.div_ceil(block_height);
+                // Compressed copies use the physical mip size, rounded up to whole
+                // blocks. In particular, a 2x2 DXT5 mip still occupies one 4x4 block.
+                let copy_width = source_width.div_ceil(block_width) * block_width;
+                let copy_height = source_height.div_ceil(block_height) * block_height;
+                let blocks_wide = copy_width / block_width;
+                let rows_per_image = copy_height / block_height;
                 let src_bytes_per_row =
                     dest_format.block_copy_size(None).unwrap() * blocks_wide;
 
-                // Wgpu requires us to pad the image rows to a multiple of COPY_BYTES_PER_ROW_ALIGNMENT
-                let dest_bytes_per_row =
-                    src_bytes_per_row.next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
-                let dest_size = dest_bytes_per_row as u64 * rows_per_image as u64;
-                assert!(
-                    dest_bytes_per_row >= src_bytes_per_row && dest_size >= source.len() as u64
-                );
-
-                let texture_buffer = self.descriptors.device.create_buffer(&BufferDescriptor {
-                    label: None,
-                    size: dest_size,
-                    usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-
-                // Chrome/Dawn fails `createBuffer` with `mappedAtCreation == true`
-                // even for small buffers, so upload through `writeBuffer` instead
-                // of mapping the buffer. `dest_bytes_per_row` is a multiple of
-                // COPY_BYTES_PER_ROW_ALIGNMENT (256), hence `dest_size` satisfies
-                // writeBuffer's 4-byte alignment requirement.
-                let mut padded_source = vec![0; dest_size as usize];
-                if dest_bytes_per_row == src_bytes_per_row {
-                    // No padding, we can copy everything in one go.
-                    padded_source[..source.len()].copy_from_slice(source);
-                } else {
-                    // Copy row by row.
-                    for (row, src) in source.chunks_exact(src_bytes_per_row as usize).enumerate() {
-                        let row_start = row * dest_bytes_per_row as usize;
-                        padded_source[row_start..row_start + src_bytes_per_row as usize]
-                            .copy_from_slice(src);
-                    }
-                }
-                self.descriptors.queue.write_buffer(&texture_buffer, 0, &padded_source);
-
-                self.buffer_command_encoder.copy_buffer_to_texture(
-                    wgpu::TexelCopyBufferInfo {
-                        buffer: &texture_buffer,
-                        // The copy source uses the padded image data, with larger rows
-                        layout: wgpu::TexelCopyBufferLayout {
+                let is_webgl_compressed = cfg!(target_family = "wasm")
+                    && dest_format.is_compressed()
+                    && self.descriptors.backend == wgpu::Backend::Gl;
+                if is_webgl_compressed {
+                    // WebGL requires the exact compressed byte count and does not
+                    // support row padding in compressed uploads. Queue::write_texture
+                    // accepts an unpadded layout and stages it using the GL backend's
+                    // actual alignment instead of COPY_BYTES_PER_ROW_ALIGNMENT.
+                    self.descriptors.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &dest.texture,
+                            mip_level,
+                            origin: wgpu::Origin3d {
+                                x: 0,
+                                y: 0,
+                                z: layer,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        source,
+                        wgpu::TexelCopyBufferLayout {
                             offset: 0,
-                            bytes_per_row: Some(dest_bytes_per_row),
+                            bytes_per_row: Some(src_bytes_per_row),
                             rows_per_image: Some(rows_per_image),
                         },
-                    },
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &dest.texture,
-                        mip_level,
-                        origin: wgpu::Origin3d {
-                            x: 0,
-                            y: 0,
-                            z: layer,
+                        wgpu::Extent3d {
+                            width: copy_width,
+                            height: copy_height,
+                            depth_or_array_layers: 1,
                         },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    // The copy size uses the original image, with the original row size
-                    wgpu::Extent3d {
-                        width: source_width,
-                        height: source_height,
-                        depth_or_array_layers: 1,
-                    },
-                );
+                    );
+                } else {
+                    // Wgpu requires us to pad the image rows to a multiple of
+                    // COPY_BYTES_PER_ROW_ALIGNMENT on the other backends.
+                    let dest_bytes_per_row =
+                        src_bytes_per_row.next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
+                    let dest_size = dest_bytes_per_row as u64 * rows_per_image as u64;
+                    assert!(
+                        dest_bytes_per_row >= src_bytes_per_row && dest_size >= source.len() as u64
+                    );
+
+                    let texture_buffer = self.descriptors.device.create_buffer(&BufferDescriptor {
+                        label: None,
+                        size: dest_size,
+                        usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+
+                    // Chrome/Dawn fails `createBuffer` with `mappedAtCreation == true`
+                    // even for small buffers, so upload through `writeBuffer` instead
+                    // of mapping the buffer. `dest_bytes_per_row` is a multiple of
+                    // COPY_BYTES_PER_ROW_ALIGNMENT (256), hence `dest_size` satisfies
+                    // writeBuffer's 4-byte alignment requirement.
+                    let mut padded_source = vec![0; dest_size as usize];
+                    if dest_bytes_per_row == src_bytes_per_row {
+                        // No padding, we can copy everything in one go.
+                        padded_source[..source.len()].copy_from_slice(source);
+                    } else {
+                        // Copy row by row.
+                        for (row, src) in
+                            source.chunks_exact(src_bytes_per_row as usize).enumerate()
+                        {
+                            let row_start = row * dest_bytes_per_row as usize;
+                            padded_source[row_start..row_start + src_bytes_per_row as usize]
+                                .copy_from_slice(src);
+                        }
+                    }
+                    self.descriptors.queue.write_buffer(&texture_buffer, 0, &padded_source);
+
+                    self.buffer_command_encoder.copy_buffer_to_texture(
+                        wgpu::TexelCopyBufferInfo {
+                            buffer: &texture_buffer,
+                            // The copy source uses the padded image data, with larger rows
+                            layout: wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(dest_bytes_per_row),
+                                rows_per_image: Some(rows_per_image),
+                            },
+                        },
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &dest.texture,
+                            mip_level,
+                            origin: wgpu::Origin3d {
+                                x: 0,
+                                y: 0,
+                                z: layer,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        // The copy size uses the physical image extent.
+                        wgpu::Extent3d {
+                            width: copy_width,
+                            height: copy_height,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
 
                 if dest.update_streaming_mip_level(mip_level) {
                     let texture_id: Rc<dyn Context3DTexture> = dest.clone();
