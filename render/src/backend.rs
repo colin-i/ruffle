@@ -130,6 +130,20 @@ pub trait RenderBackend: Any {
         handle: Box<dyn SyncHandle>,
         with_rgba: RgbaBufRead,
     ) -> Result<(), Error>;
+
+    /// Attempts to resolve a GPU-to-CPU sync handle without blocking.
+    ///
+    /// Returns `Ok(false)` when the readback is still pending. In that case,
+    /// the handle is returned through `handle` so it can be polled again.
+    fn try_resolve_sync_handle(
+        &mut self,
+        handle: &mut Option<Box<dyn SyncHandle>>,
+        with_rgba: RgbaBufRead,
+    ) -> Result<bool, Error> {
+        let handle = handle.take().expect("Sync handle must be present");
+        self.resolve_sync_handle(handle, with_rgba)?;
+        Ok(true)
+    }
 }
 
 pub enum PixelBenderTarget {

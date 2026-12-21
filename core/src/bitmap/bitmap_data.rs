@@ -515,8 +515,13 @@ mod wrapper {
         }
 
         // Provides access to the underlying `BitmapData`. If a GPU -> CPU sync
-        // is in progress, waits for it to complete
-        pub fn sync(&self, renderer: &mut dyn RenderBackend) -> GcRefLock<'gc, BitmapRawData<'gc>> {
+        // is in progress, waits for it to complete on backends where blocking
+        // is supported. WebGPU readbacks can instead remain pending.
+        fn sync_impl(
+            &self,
+            renderer: &mut dyn RenderBackend,
+            allow_pending: bool,
+        ) -> GcRefLock<'gc, BitmapRawData<'gc>> {
             // SAFETY: The only fields that can store gc pointers are `avm2_object` and `dirty_callbacks`,
             // which we don't update here. Ideally, we would refactor this so that
             // `BitmapData` doesn't contain any gc pointers, allowing us to use a normal
@@ -526,21 +531,42 @@ mod wrapper {
                 .borrow_mut();
             match std::mem::replace(&mut write.dirty_state, DirtyState::Clean) {
                 DirtyState::GpuModified(sync_handle, bounds) => {
-                    renderer
-                        .resolve_sync_handle(
-                            sync_handle,
+                    let mut sync_handle = Some(sync_handle);
+                    let resolved = renderer
+                        .try_resolve_sync_handle(
+                            &mut sync_handle,
                             Box::new(|buffer, buffer_width| {
                                 copy_pixels_to_bitmapdata(&mut write, buffer, buffer_width, bounds)
                             }),
                         )
                         .expect("Failed to sync BitmapData");
-                    write.dirty_state = DirtyState::Clean;
-                    #[cfg(feature = "egui")]
-                    write.egui_texture.borrow_mut().take();
+                    if resolved {
+                        write.dirty_state = DirtyState::Clean;
+                        #[cfg(feature = "egui")]
+                        write.egui_texture.borrow_mut().take();
+                    } else {
+                        write.dirty_state = DirtyState::GpuModified(
+                            sync_handle
+                                .take()
+                                .expect("Pending sync handle must be retained"),
+                            bounds,
+                        );
+                        if !allow_pending {
+                            panic!("Synchronous GPU readback is pending on WebGPU");
+                        }
+                    }
                 }
                 old_state => write.dirty_state = old_state,
             }
             self.0
+        }
+
+        pub fn sync(&self, renderer: &mut dyn RenderBackend) -> GcRefLock<'gc, BitmapRawData<'gc>> {
+            self.sync_impl(renderer, false)
+        }
+
+        fn try_sync(&self, renderer: &mut dyn RenderBackend) -> GcRefLock<'gc, BitmapRawData<'gc>> {
+            self.sync_impl(renderer, true)
         }
 
         /// Provides access to the underlying `BitmapHandle`.
@@ -595,7 +621,7 @@ mod wrapper {
                 false
             };
             if needs_update {
-                self.sync(renderer);
+                self.try_sync(renderer);
             }
             self.0.borrow()
         }
