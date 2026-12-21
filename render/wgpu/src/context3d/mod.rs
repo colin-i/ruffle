@@ -1448,6 +1448,55 @@ impl Context3D for WgpuContext3D {
         }
     }
 
+    fn copy_bitmap_handle_to_texture(
+        &mut self,
+        source: BitmapHandle,
+        source_width: u32,
+        source_height: u32,
+        dest: Rc<dyn Context3DTexture>,
+        layer: u32,
+        mip_level: u32,
+    ) -> bool {
+        let source = crate::as_texture(&source);
+        let Ok(dest) = Rc::<dyn Any>::downcast::<TextureWrapper>(dest) else {
+            return false;
+        };
+        if source.texture.format() != dest.texture.format() || dest.texture.format().is_compressed()
+        {
+            return false;
+        }
+        self.buffer_command_encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &source.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &dest.texture,
+                mip_level,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            Extent3d {
+                width: source_width,
+                height: source_height,
+                depth_or_array_layers: 1,
+            },
+        );
+        if dest.update_streaming_mip_level(mip_level) {
+            let texture_id: Rc<dyn Context3DTexture> = dest.clone();
+            self.current_pipeline
+                .update_texture_views(&texture_id, |cube| dest.create_view(cube));
+            self.bind_group = None;
+        }
+        true
+    }
+
     fn flush(&mut self) {
         // DrawTriangles submits its commands immediately, but a clear is
         // deferred until the next render pass. Flush both the buffer uploads

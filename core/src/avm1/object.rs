@@ -309,6 +309,9 @@ impl<'gc> Object<'gc> {
         activation: &mut Activation<'_, 'gc>,
         reason: ExecutionReason,
     ) -> Result<Value<'gc>, Error<'gc>> {
+        if Context3DObject::defer_avm1_call_if_needed(self, name, args, activation) {
+            return Ok(Value::Undefined);
+        }
         match self.native_no_super() {
             NativeObject::Super(zuper) => return zuper.call_method(name, args, activation, reason),
             native => {

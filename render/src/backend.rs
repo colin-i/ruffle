@@ -351,6 +351,20 @@ pub trait Context3D: Any {
 
     fn process_command(&mut self, command: Context3DCommand<'_>);
 
+    /// Copies a GPU-backed bitmap into a Stage3D texture without reading it
+    /// back to the CPU. Backends without a compatible copy path return false.
+    fn copy_bitmap_handle_to_texture(
+        &mut self,
+        _source: BitmapHandle,
+        _source_width: u32,
+        _source_height: u32,
+        _dest: Rc<dyn Texture>,
+        _layer: u32,
+        _mip_level: u32,
+    ) -> bool {
+        false
+    }
+
     /// Submits pending Stage3D commands so the current back buffer can be
     /// read by another render operation.
     fn flush(&mut self) {}

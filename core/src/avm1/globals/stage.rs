@@ -62,6 +62,7 @@ const CONTEXT3D_PROXY_DECLS: StaticDeclarations = declare_static_properties! {
     "present" => method(present_context3d);
     "dispose" => method(dispose_context3d);
     "drawToBitmapData" => method(draw_to_bitmap_data);
+    "_processDeferredStage3D" => method(process_deferred_stage3d; DONT_ENUM);
     "createIndexBuffer" => method(create_index_buffer);
     "createVertexBuffer" => method(create_vertex_buffer);
     "createProgram" => method(create_program);
@@ -624,6 +625,17 @@ fn optional_f64<'gc>(
         .map(|value| value.unwrap_or(default))
 }
 
+fn process_deferred_stage3d<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    if let NativeObject::Context3D(context3d) = this.native() {
+        context3d.process_deferred_avm1_calls(activation)?;
+    }
+    Ok(Value::Undefined)
+}
+
 fn present_context3d<'gc>(
     activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
@@ -790,7 +802,7 @@ fn draw_to_bitmap_data<'gc>(
     let Some(Value::Object(destination)) = args.first().copied() else {
         return Ok(Value::Undefined);
     };
-    let NativeObject::BitmapData(destination) = destination.native() else {
+    let NativeObject::BitmapData(destination_bitmap) = destination.native() else {
         return Ok(Value::Undefined);
     };
 
@@ -818,8 +830,8 @@ fn draw_to_bitmap_data<'gc>(
         PixelSnapping::Never,
         PixelRegion::for_whole_size(source_width, source_height),
     );
-    let handle = destination.bitmap_handle(activation.gc(), activation.context.renderer);
-    let (destination, _) = destination.overwrite_cpu_pixels_from_gpu(activation.gc());
+    let handle = destination_bitmap.bitmap_handle(activation.gc(), activation.context.renderer);
+    let (destination, _) = destination_bitmap.overwrite_cpu_pixels_from_gpu(activation.gc());
     let mut write = destination.borrow_mut(activation.gc());
     let dirty_region = PixelRegion::for_whole_size(write.width(), write.height());
     let image = activation.context.renderer.render_offscreen(
@@ -838,6 +850,8 @@ fn draw_to_bitmap_data<'gc>(
         );
         return Err(Error::ThrownValue(error.into()));
     }
+    drop(write);
+    context3d.register_avm1_blocker(destination_bitmap, activation);
     Ok(Value::Undefined)
 }
 
@@ -1409,17 +1423,20 @@ fn upload_texture_from_bitmap_data<'gc>(
     let handle = texture.handle();
     let (mip_width, mip_height) =
         texture_mip_dimensions(activation, handle.width(), handle.height(), mip_level)?;
-    let bitmap_data = source.sync(activation.context.renderer);
-    let borrowed = bitmap_data.borrow();
-    if borrowed.width() > mip_width || borrowed.height() > mip_height {
+    if source.width() > mip_width || source.height() > mip_height {
         return Err(throw_error(
             activation,
             "BitmapData dimensions exceed Texture mip dimensions",
         ));
     }
-    texture
-        .context3d()
-        .copy_bitmapdata_to_texture(&borrowed, handle, side, mip_level);
+    texture.context3d().upload_bitmapdata_to_texture(
+        source,
+        handle,
+        side,
+        mip_level,
+        activation.gc(),
+        activation.context.renderer,
+    );
     Ok(Value::Undefined)
 }
 

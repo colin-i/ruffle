@@ -51,7 +51,10 @@ describe("WebGPU deferred Stage3D readback", () => {
             (playerElement) => (playerElement as any).__ruffle_log__ ?? [],
             player,
         );
-        expect(traces[0]).to.equal("WebGPU deferred: drawn");
+        expect(traces).to.include("WebGPU deferred: drawn");
+        expect(traces).to.include("WebGPU deferred: overlay=-16776961");
+        expect(traces).to.include("WebGPU deferred: overlay later=-16776961");
+        expect(traces).to.include("WebGPU deferred: preserve alpha later=-65281");
         expect(traces[traces.length - 1]).to.equal(
             "WebGPU deferred: done=-16711936",
         );
