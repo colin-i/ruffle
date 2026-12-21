@@ -7,7 +7,7 @@ use crate::avm1::error::Error;
 use crate::avm1::globals::array::ArrayBuilder;
 use crate::avm1::object::NativeObject;
 use crate::avm1::parameters::ParametersExt;
-use crate::avm1::property_decl::{DeclContext, StaticDeclarations};
+use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Object, Value};
 use crate::avm2::bytearray::ByteArrayStorage;
 use crate::avm2::object::ByteArrayObject;
@@ -121,6 +121,75 @@ const RECTANGLE_TEXTURE_PROXY_DECLS: StaticDeclarations = declare_static_propert
     "dispose" => method(dispose_resource);
 };
 
+pub struct Stage3DClasses<'gc> {
+    pub stage3d: SystemClass<'gc>,
+    pub context3d: SystemClass<'gc>,
+    pub index_buffer: SystemClass<'gc>,
+    pub vertex_buffer: SystemClass<'gc>,
+    pub program: SystemClass<'gc>,
+}
+
+fn abstract_constructor<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    _this: Object<'gc>,
+    _args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    Err(throw_error(
+        activation,
+        "This Stage3D class cannot be constructed directly",
+    ))
+}
+
+fn create_class_with_declarations<'gc>(
+    context: &mut DeclContext<'_, 'gc>,
+    super_proto: Object<'gc>,
+    declarations: StaticDeclarations,
+) -> SystemClass<'gc> {
+    let class = context.native_class(
+        abstract_constructor,
+        None,
+        super_proto,
+        PropertyOrder::PrototypeFirst,
+    );
+    context.define_properties_on(class.proto, declarations(context));
+    class
+}
+
+pub fn create_stage3d_classes<'gc>(
+    context: &mut DeclContext<'_, 'gc>,
+    super_proto: Object<'gc>,
+) -> Stage3DClasses<'gc> {
+    Stage3DClasses {
+        stage3d: create_class_with_declarations(context, super_proto, STAGE3D_PROXY_DECLS),
+        context3d: create_class_with_declarations(context, super_proto, CONTEXT3D_PROXY_DECLS),
+        index_buffer: create_class_with_declarations(
+            context,
+            super_proto,
+            INDEX_BUFFER_PROXY_DECLS,
+        ),
+        vertex_buffer: create_class_with_declarations(
+            context,
+            super_proto,
+            VERTEX_BUFFER_PROXY_DECLS,
+        ),
+        program: create_class_with_declarations(context, super_proto, PROGRAM3D_PROXY_DECLS),
+    }
+}
+
+fn class_prototype<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    path: &[&str],
+) -> Option<Object<'gc>> {
+    let path = path
+        .iter()
+        .map(|name| AvmString::new_utf8(activation.gc(), *name))
+        .collect::<Vec<_>>();
+    match activation.resolve_prototype(path) {
+        Some(Value::Object(object)) => Some(object),
+        _ => None,
+    }
+}
+
 pub fn create<'gc>(context: &mut DeclContext<'_, 'gc>) -> Object<'gc> {
     let stage = Object::new(context.strings, Some(context.object_proto));
     context.define_properties_on(stage, OBJECT_DECLS(context));
@@ -134,7 +203,8 @@ fn stage3d_proxy<'gc>(
     if let Some(proxy) = stage3d.avm1_object() {
         return proxy;
     }
-    let object_proto = activation.prototypes().object;
+    let object_proto = class_prototype(activation, &["flash", "display", "Stage3D"])
+        .unwrap_or_else(|| activation.prototypes().object);
     let proxy = Object::new_with_native(
         activation.strings(),
         Some(object_proto),
@@ -173,7 +243,8 @@ fn stage3d_context3d<'gc>(
     if let Some(proxy) = context3d.avm1_object() {
         return Ok(proxy.into());
     }
-    let object_proto = activation.prototypes().object;
+    let object_proto = class_prototype(activation, &["flash", "display3D", "Context3D"])
+        .unwrap_or_else(|| activation.prototypes().object);
     let proxy = Object::new_with_native(
         activation.strings(),
         Some(object_proto),
@@ -948,7 +1019,8 @@ fn create_index_buffer<'gc>(
             .as_index_buffer()
             .expect("Context3D.createIndexBuffer returns an IndexBuffer3D")
     };
-    let object_proto = activation.prototypes().object;
+    let object_proto = class_prototype(activation, &["flash", "display3D", "IndexBuffer3D"])
+        .unwrap_or_else(|| activation.prototypes().object);
     let proxy = Object::new_with_native(
         activation.strings(),
         Some(object_proto),
@@ -991,7 +1063,8 @@ fn create_vertex_buffer<'gc>(
             .as_vertex_buffer()
             .expect("Context3D.createVertexBuffer returns a VertexBuffer3D")
     };
-    let object_proto = activation.prototypes().object;
+    let object_proto = class_prototype(activation, &["flash", "display3D", "VertexBuffer3D"])
+        .unwrap_or_else(|| activation.prototypes().object);
     let proxy = Object::new_with_native(
         activation.strings(),
         Some(object_proto),
@@ -1157,7 +1230,8 @@ fn create_program<'gc>(
             .as_program_3d()
             .expect("Context3D.createProgram returns a Program3D")
     };
-    let object_proto = activation.prototypes().object;
+    let object_proto = class_prototype(activation, &["flash", "display3D", "Program3D"])
+        .unwrap_or_else(|| activation.prototypes().object);
     let proxy = Object::new_with_native(
         activation.strings(),
         Some(object_proto),

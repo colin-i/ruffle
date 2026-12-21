@@ -35,6 +35,7 @@ pub(crate) mod context_menu;
 pub(crate) mod convolution_filter;
 pub(crate) mod date;
 pub(crate) mod displacement_map_filter;
+mod display3d;
 pub(crate) mod drop_shadow_filter;
 mod external_interface;
 pub(crate) mod file_reference;
@@ -521,6 +522,7 @@ pub fn create_globals<'gc>(
     let geom = Object::new(context.strings, Some(object.proto));
     let filters = Object::new(context.strings, Some(object.proto));
     let display = Object::new(context.strings, Some(object.proto));
+    let display3d = Object::new(context.strings, Some(object.proto));
     let net = Object::new(context.strings, Some(object.proto));
     let text = Object::new(context.strings, Some(object.proto));
     let utils = Object::new(context.strings, Some(object.proto));
@@ -563,6 +565,7 @@ pub fn create_globals<'gc>(
     let gradient_glow_filter = gradient_filter::create_glow_class(context, bitmap_filter.proto);
     let bitmap_data = bitmap_data::create_class(context, object.proto);
     let byte_array = byte_array::create_class(context, object.proto);
+    let display3d_classes = display3d::create_constant_classes(context, object.proto);
     let file_reference = file_reference::create_class(context, object.proto);
     let file_reference_list = file_reference_list::create_class(context, object.proto);
     let shared_object = shared_object::create_class(context, object.proto);
@@ -583,6 +586,7 @@ pub fn create_globals<'gc>(
     let mouse = mouse::create(context);
     let key = key::create(context);
     let stage = stage::create(context);
+    let stage3d_classes = stage::create_stage3d_classes(context, object.proto);
     let accessibility = accessibility::create(context);
 
     let text_renderer = text_renderer::create_class(context, object.proto);
@@ -691,6 +695,7 @@ pub fn create_globals<'gc>(
     let decls = declare_properties! {
         "text" => value(text);
         "display" => value(display);
+        "display3D" => value(display3d);
         "filters" => value(filters);
         "geom" => value(geom);
         "net" => value(net);
@@ -706,6 +711,29 @@ pub fn create_globals<'gc>(
     };
     context.define_properties_on(utils, decls);
 
+    // flash.display3D
+    let decls = declare_properties! {
+        "Context3D" => value(stage3d_classes.context3d.constr);
+        "IndexBuffer3D" => value(stage3d_classes.index_buffer.constr);
+        "Program3D" => value(stage3d_classes.program.constr);
+        "VertexBuffer3D" => value(stage3d_classes.vertex_buffer.constr);
+        "Context3DBlendFactor" => value(display3d_classes.blend_factor.constr);
+        "Context3DBufferUsage" => value(display3d_classes.buffer_usage.constr);
+        "Context3DClearMask" => value(display3d_classes.clear_mask.constr);
+        "Context3DCompareMode" => value(display3d_classes.compare_mode.constr);
+        "Context3DMipFilter" => value(display3d_classes.mip_filter.constr);
+        "Context3DProfile" => value(display3d_classes.profile.constr);
+        "Context3DProgramType" => value(display3d_classes.program_type.constr);
+        "Context3DRenderMode" => value(display3d_classes.render_mode.constr);
+        "Context3DStencilAction" => value(display3d_classes.stencil_action.constr);
+        "Context3DTextureFilter" => value(display3d_classes.texture_filter.constr);
+        "Context3DTextureFormat" => value(display3d_classes.texture_format.constr);
+        "Context3DTriangleFace" => value(display3d_classes.triangle_face.constr);
+        "Context3DVertexBufferFormat" => value(display3d_classes.vertex_buffer_format.constr);
+        "Context3DWrapMode" => value(display3d_classes.wrap_mode.constr);
+    };
+    context.define_properties_on(display3d, decls);
+
     // flash.automation
     let decls = declare_properties! {
         "StageCapture" => value(stage_capture.constr);
@@ -717,6 +745,7 @@ pub fn create_globals<'gc>(
     // flash.display
     let decls = declare_properties! {
         "BitmapData" => value(bitmap_data.constr);
+        "Stage3D" => value(stage3d_classes.stage3d.constr);
     };
     context.define_properties_on(display, decls);
 

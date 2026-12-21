@@ -1,0 +1,4 @@
+Stage3D classes: true
+Context3D constants: true
+Stage3D prototype: true
+Context3D prototypes: true
