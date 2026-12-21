@@ -1448,6 +1448,36 @@ impl Context3D for WgpuContext3D {
         }
     }
 
+    fn flush(&mut self) {
+        // DrawTriangles submits its commands immediately, but a clear is
+        // deferred until the next render pass. Flush both the buffer uploads
+        // and that pending clear before another operation reads the target.
+        self.buffer_staging_belt.finish();
+        let new_encoder = self.descriptors.device.create_command_encoder(
+            &wgpu::CommandEncoderDescriptor {
+                label: create_debug_label!("Buffer command encoder").as_deref(),
+            },
+        );
+        let finished_buffer_command_encoder =
+            std::mem::replace(&mut self.buffer_command_encoder, new_encoder);
+
+        let mut render_command_encoder = self.descriptors.device.create_command_encoder(
+            &wgpu::CommandEncoderDescriptor {
+                label: create_debug_label!("Render command encoder").as_deref(),
+            },
+        );
+        if self.clear_color.is_some() && self.current_texture_view.is_some() {
+            let render_pass = self.make_render_pass(&mut render_command_encoder);
+            drop(render_pass);
+        }
+
+        self.descriptors.queue.submit([
+            finished_buffer_command_encoder.finish(),
+            render_command_encoder.finish(),
+        ]);
+        self.buffer_staging_belt.recall();
+    }
+
     #[instrument(level = "debug", skip_all)]
     fn present(&mut self) {
         std::mem::swap(

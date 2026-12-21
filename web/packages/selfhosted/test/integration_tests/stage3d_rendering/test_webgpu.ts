@@ -8,7 +8,7 @@ import { expect } from "chai";
 
 describe("WebGPU Stage3D rendering state", () => {
     it("renders the same Stage3D scene with the webgpu renderer", async () => {
-        await openTest(browser, "integration_tests/stage3d_webgl_clear");
+        await openTest(browser, "integration_tests/stage3d_rendering");
         // Capture console output in a browser-agnostic way (browser.getLogs is
         // Chrome-only and does not exist on Firefox).
         await browser.execute(() => {

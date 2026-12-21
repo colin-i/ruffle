@@ -176,6 +176,14 @@ fn as_registry_data(handle: &BitmapHandle) -> &RegistryData {
     <dyn Any>::downcast_ref(&*handle.0).expect("Bitmap handle must be webgl RegistryData")
 }
 
+#[derive(Debug)]
+struct WebGlSyncHandle {
+    handle: BitmapHandle,
+    area: PixelRegion,
+}
+
+impl SyncHandle for WebGlSyncHandle {}
+
 const MAX_GRADIENT_COLORS: usize = 15;
 
 impl WebGlRenderBackend {
@@ -997,15 +1005,137 @@ fn same_blend_mode(first: Option<&RenderBlendMode>, second: &RenderBlendMode) ->
     }
 }
 
+impl WebGlRenderBackend {
+    fn create_texture_framebuffer(
+        &self,
+        handle: &BitmapHandle,
+    ) -> Result<(WebGlFramebuffer, Option<WebGlFramebuffer>), BitmapError> {
+        let previous = self
+            .gl
+            .get_parameter(Gl::FRAMEBUFFER_BINDING)
+            .ok()
+            .and_then(|value| value.dyn_into::<WebGlFramebuffer>().ok());
+        let framebuffer = self.gl.create_framebuffer().ok_or_else(|| {
+            BitmapError::Unimplemented("Unable to create WebGL framebuffer".into())
+        })?;
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, Some(&framebuffer));
+        self.gl.framebuffer_texture_2d(
+            Gl::FRAMEBUFFER,
+            Gl::COLOR_ATTACHMENT0,
+            Gl::TEXTURE_2D,
+            Some(&as_registry_data(handle).texture),
+            0,
+        );
+        let complete =
+            self.gl.check_framebuffer_status(Gl::FRAMEBUFFER) == Gl::FRAMEBUFFER_COMPLETE;
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, previous.as_ref());
+        if !complete {
+            self.gl.delete_framebuffer(Some(&framebuffer));
+            return Err(BitmapError::Unimplemented(
+                "WebGL framebuffer is incomplete".into(),
+            ));
+        }
+        Ok((framebuffer, previous))
+    }
+
+    fn read_pixels_rgba(
+        &self,
+        handle: &BitmapHandle,
+        area: PixelRegion,
+    ) -> Result<Vec<u8>, BitmapError> {
+        let width = area.width();
+        let height = area.height();
+        if width == 0 || height == 0 {
+            return Ok(Vec::new());
+        }
+
+        let (framebuffer, previous) = self.create_texture_framebuffer(handle)?;
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, Some(&framebuffer));
+        let result = (|| -> Result<Vec<u8>, BitmapError> {
+            let texture_height = as_registry_data(handle).height;
+            let mut pixels = vec![0; (width * height * 4) as usize];
+            self.gl
+                .read_pixels_with_opt_u8_array(
+                    area.x_min as i32,
+                    texture_height as i32 - area.y_max as i32,
+                    width as i32,
+                    height as i32,
+                    Gl::RGBA,
+                    Gl::UNSIGNED_BYTE,
+                    Some(pixels.as_mut_slice()),
+                )
+                .into_js_result()
+                .map_err(|error| BitmapError::JavascriptError(error.into()))?;
+
+            // WebGL returns rows from bottom to top; BitmapData uses top to bottom.
+            let row_bytes = (width * 4) as usize;
+            for y in 0..(height / 2) as usize {
+                let opposite = height as usize - y - 1;
+                for byte in 0..row_bytes {
+                    pixels.swap(y * row_bytes + byte, opposite * row_bytes + byte);
+                }
+            }
+            Ok(pixels)
+        })();
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, previous.as_ref());
+        self.gl.delete_framebuffer(Some(&framebuffer));
+        result
+    }
+}
+
 impl RenderBackend for WebGlRenderBackend {
     fn render_offscreen(
         &mut self,
-        _handle: BitmapHandle,
-        _commands: CommandList,
+        handle: BitmapHandle,
+        commands: CommandList,
         _quality: StageQuality,
-        _bounds: PixelRegion,
+        bounds: PixelRegion,
     ) -> Option<Box<dyn SyncHandle>> {
-        None
+        let (framebuffer, previous) = match self.create_texture_framebuffer(&handle) {
+            Ok(value) => value,
+            Err(error) => {
+                log::error!("Unable to create offscreen WebGL framebuffer: {error}");
+                return None;
+            }
+        };
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, Some(&framebuffer));
+
+        let texture = as_registry_data(&handle);
+        let width = texture.width;
+        let height = texture.height;
+        let previous_view_matrix = self.view_matrix;
+        self.view_matrix = [
+            [2.0 / width as f32, 0.0, 0.0, 0.0],
+            [0.0, -2.0 / height as f32, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0, 1.0],
+        ];
+        self.gl.viewport(0, 0, width as i32, height as i32);
+        self.active_program = std::ptr::null();
+        self.mult_color = None;
+        self.add_color = None;
+
+        commands.execute(self);
+
+        self.view_matrix = previous_view_matrix;
+        self.active_program = std::ptr::null();
+        self.mult_color = None;
+        self.add_color = None;
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, previous.as_ref());
+        self.gl
+            .viewport(0, 0, self.renderbuffer_width, self.renderbuffer_height);
+        self.gl.delete_framebuffer(Some(&framebuffer));
+
+        Some(Box::new(WebGlSyncHandle {
+            handle,
+            area: bounds,
+        }))
     }
 
     fn viewport_dimensions(&self) -> ViewportDimensions {
@@ -1223,12 +1353,15 @@ impl RenderBackend for WebGlRenderBackend {
 
     fn resolve_sync_handle(
         &mut self,
-        _handle: Box<dyn SyncHandle>,
-        _with_rgba: RgbaBufRead,
+        handle: Box<dyn SyncHandle>,
+        with_rgba: RgbaBufRead,
     ) -> Result<(), ruffle_render::error::Error> {
-        Err(ruffle_render::error::Error::Unimplemented(
-            "Sync handle resolution".into(),
-        ))
+        let handle = Box::<dyn Any>::downcast::<WebGlSyncHandle>(handle).map_err(|_| {
+            BitmapError::Unimplemented("Invalid WebGL sync handle".into())
+        })?;
+        let pixels = self.read_pixels_rgba(&handle.handle, handle.area)?;
+        with_rgba(&pixels, handle.area.width() * 4);
+        Ok(())
     }
 
     fn run_pixelbender_shader(

@@ -322,7 +322,7 @@ async function expectUploadState(browser: WebdriverIO.Browser) {
 
 describe("WebGL Stage3D rendering state", () => {
     it("applies WebGL Stage3D render state, textures, stencil, and MSAA", async () => {
-        await openTest(browser, "integration_tests/stage3d_webgl_clear");
+        await openTest(browser, "integration_tests/stage3d_rendering");
         await installStage3dHooks(browser);
         await setRenderer(browser, "webgl");
         await injectRuffleAndWait(browser);
@@ -359,7 +359,7 @@ describe("WebGL Stage3D rendering state", () => {
     });
 
     it("renders the same Stage3D scene with the wgpu renderer (WebGL backend)", async () => {
-        await openTest(browser, "integration_tests/stage3d_webgl_clear");
+        await openTest(browser, "integration_tests/stage3d_rendering");
         // Capture console output in a browser-agnostic way (browser.getLogs
         // depends on vendor-specific loggingPrefs configuration).
         await browser.execute(() => {

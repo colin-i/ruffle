@@ -54,6 +54,10 @@ pub trait RenderBackend: Any {
         bounds: PixelRegion,
     ) -> Option<Box<dyn SyncHandle>>;
 
+    /// Submits pending offscreen commands before another backend may submit
+    /// work directly to the GPU queue.
+    fn flush(&mut self) {}
+
     /// Applies the given filter with a `BitmapHandle` source onto a destination `BitmapHandle`.
     /// The `destination_rect` must be calculated by the caller and is assumed to be correct.
     /// Both `source_rect` and `destination_rect` must be valid (`BoundingBox::valid`).
@@ -332,6 +336,10 @@ pub trait Context3D: Any {
     ) -> Result<(), naga_agal::AgalError>;
 
     fn process_command(&mut self, command: Context3DCommand<'_>);
+
+    /// Submits pending Stage3D commands so the current back buffer can be
+    /// read by another render operation.
+    fn flush(&mut self) {}
 
     fn present(&mut self);
 }

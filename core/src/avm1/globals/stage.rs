@@ -794,7 +794,9 @@ fn draw_to_bitmap_data<'gc>(
         return Ok(Value::Undefined);
     };
 
-    let Some(source_handle) = context3d.with_context_3d(|ctx| ctx.back_buffer_handle()) else {
+    let Some((source_width, source_height)) =
+        context3d.with_context_3d(|ctx| ctx.back_buffer_size())
+    else {
         return Ok(Value::Undefined);
     };
     if !context3d.with_context_3d(|ctx| ctx.buffers_cleared()) {
@@ -804,9 +806,10 @@ fn draw_to_bitmap_data<'gc>(
         );
         return Err(Error::ThrownValue(error.into()));
     }
-    let (source_width, source_height) = context3d
-        .with_context_3d(|ctx| ctx.back_buffer_size())
-        .unwrap_or_default();
+    context3d.with_context_3d(|ctx| ctx.flush());
+    let Some(source_handle) = context3d.with_context_3d(|ctx| ctx.back_buffer_handle()) else {
+        return Ok(Value::Undefined);
+    };
     let mut commands = CommandList::new();
     commands.render_bitmap(
         source_handle,
@@ -825,6 +828,7 @@ fn draw_to_bitmap_data<'gc>(
         StageQuality::High,
         dirty_region,
     );
+    activation.context.renderer.flush();
     if let Some(sync_handle) = image {
         write.set_gpu_dirty(activation.gc(), sync_handle, dirty_region);
     } else {
