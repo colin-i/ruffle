@@ -90,6 +90,12 @@ trace("Context3DTextureFormat constants: " + (textureFormat != undefined &&
     textureFormat.COMPRESSED == "compressed" &&
     textureFormat.COMPRESSED_ALPHA == "compressedAlpha" &&
     textureFormat.RGBA_HALF_FLOAT == "rgbaHalfFloat"));
+var triangleFace = flash.display3D.Context3DTriangleFace;
+trace("Context3DTriangleFace constants: " + (triangleFace != undefined &&
+    triangleFace.BACK == "back" &&
+    triangleFace.FRONT == "front" &&
+    triangleFace.FRONT_AND_BACK == "frontAndBack" &&
+    triangleFace.NONE == "none"));
 trace("requestContext3D type: " + typeof stage3ds[0].requestContext3D);
 var stage3d = Stage.stage3Ds[0];
 var stage3dErrorEventCount = 0;
