@@ -82,6 +82,14 @@ trace("Context3DTextureFilter constants: " + (textureFilter != undefined &&
     textureFilter.ANISOTROPIC8X == "anisotropic8x" &&
     textureFilter.LINEAR == "linear" &&
     textureFilter.NEAREST == "nearest"));
+var textureFormat = flash.display3D.Context3DTextureFormat;
+trace("Context3DTextureFormat constants: " + (textureFormat != undefined &&
+    textureFormat.BGRA == "bgra" &&
+    textureFormat.BGRA_PACKED == "bgraPacked4444" &&
+    textureFormat.BGR_PACKED == "bgrPacked565" &&
+    textureFormat.COMPRESSED == "compressed" &&
+    textureFormat.COMPRESSED_ALPHA == "compressedAlpha" &&
+    textureFormat.RGBA_HALF_FLOAT == "rgbaHalfFloat"));
 trace("requestContext3D type: " + typeof stage3ds[0].requestContext3D);
 var stage3d = Stage.stage3Ds[0];
 var stage3dErrorEventCount = 0;

@@ -30,6 +30,8 @@ var stencilAction = flash.display3D.Context3DStencilAction;
 trace("Context3DStencilAction constants: " + (stencilAction != undefined && stencilAction.DECREMENT_SATURATE == "decrementSaturate" && stencilAction.DECREMENT_WRAP == "decrementWrap" && stencilAction.INCREMENT_SATURATE == "incrementSaturate" && stencilAction.INCREMENT_WRAP == "incrementWrap" && stencilAction.INVERT == "invert" && stencilAction.KEEP == "keep" && stencilAction.SET == "set" && stencilAction.ZERO == "zero"));
 var textureFilter = flash.display3D.Context3DTextureFilter;
 trace("Context3DTextureFilter constants: " + (textureFilter != undefined && textureFilter.ANISOTROPIC16X == "anisotropic16x" && textureFilter.ANISOTROPIC2X == "anisotropic2x" && textureFilter.ANISOTROPIC4X == "anisotropic4x" && textureFilter.ANISOTROPIC8X == "anisotropic8x" && textureFilter.LINEAR == "linear" && textureFilter.NEAREST == "nearest"));
+var textureFormat = flash.display3D.Context3DTextureFormat;
+trace("Context3DTextureFormat constants: " + (textureFormat != undefined && textureFormat.BGRA == "bgra" && textureFormat.BGRA_PACKED == "bgraPacked4444" && textureFormat.BGR_PACKED == "bgrPacked565" && textureFormat.COMPRESSED == "compressed" && textureFormat.COMPRESSED_ALPHA == "compressedAlpha" && textureFormat.RGBA_HALF_FLOAT == "rgbaHalfFloat"));
 var stage3d = Stage.stage3Ds[0];
 var stage3dErrorEventCount = 0;
 var stage3dErrorListener = function(event) {

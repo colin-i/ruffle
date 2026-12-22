@@ -20,6 +20,7 @@ const EXPECTED_TRACES = [
     "Context3DRenderMode constants: true",
     "Context3DStencilAction constants: true",
     "Context3DTextureFilter constants: true",
+    "Context3DTextureFormat constants: true",
     "Stage3D error event fields: true",
     "Stage3D error event count: true",
     "Stage3D visible false: true",
