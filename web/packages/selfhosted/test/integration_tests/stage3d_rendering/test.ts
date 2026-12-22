@@ -413,3 +413,72 @@ describe("WebGL Stage3D rendering state", () => {
         assertNoMoreTraceOutput(browser, player);
     });
 });
+
+describe("WebGPU Stage3D rendering state", () => {
+    it("renders the same Stage3D scene with WebGPU when available", async function () {
+        await openTest(browser, "integration_tests/stage3d_rendering");
+        // Capture console output in a browser-agnostic way (browser.getLogs is
+        // Chrome-only and does not exist on Firefox).
+        await browser.execute(() => {
+            const w = window as any;
+            const c = console as any;
+            w.__testLogs = [];
+            for (const level of ["log", "info", "warn", "error"]) {
+                const original = c[level].bind(c);
+                c[level] = (...args: any[]) => {
+                    w.__testLogs.push(args.map(String).join(" "));
+                    original(...args);
+                };
+            }
+        });
+        await installStage3dHooks(browser);
+        await setRenderer(browser, "webgpu");
+        await injectRuffleAndWait(browser);
+        const player = await browser.$("<ruffle-object>").getElement();
+        await playAndMonitor(browser, player, TRACES);
+
+        // Read the presented frame through a 2D canvas copy (renderer-agnostic).
+        const canvas = await player.shadow$("canvas");
+        const pixel = await browser.execute((element) => {
+            const source = element as HTMLCanvasElement;
+            const copy = document.createElement("canvas");
+            copy.width = source.width;
+            copy.height = source.height;
+            const context = copy.getContext("2d")!;
+            context.drawImage(source, 0, 0);
+            const data = context.getImageData(
+                Math.floor(source.width / 2),
+                Math.floor(source.height / 2),
+                1,
+                1,
+            ).data;
+            return [...data];
+        }, canvas);
+        expect(pixel).to.deep.equal([0, 255, 0, 255]);
+        assertNoMoreTraceOutput(browser, player);
+
+        const logs: string[] = await browser.execute(
+            () => (window as any).__testLogs ?? [],
+        );
+        const usedWebGpu = logs.some((message) =>
+            message.includes("Used renderer: webgpu"),
+        );
+        const usedFallback = logs.some(
+            (message) =>
+                message.includes("Used renderer:") &&
+                !message.includes("Used renderer: webgpu"),
+        );
+        if (usedFallback && !usedWebGpu) {
+            // The functional scene and pixel assertions above still ran on
+            // the fallback renderer.
+            this.skip();
+        }
+        const rendererLogLines = logs.filter((message) =>
+            /renderer|webgpu|panic|error/i.test(message),
+        );
+        expect(
+            usedWebGpu,
+            `webgpu renderer not selected. Relevant logs:\n${rendererLogLines.join("\n")}`,
+        ).to.equal(true);
+    });
+});
