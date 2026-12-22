@@ -103,6 +103,12 @@ trace("Context3DVertexBufferFormat constants: " + (vertexBufferFormat != undefin
     vertexBufferFormat.FLOAT_2 == "float2" &&
     vertexBufferFormat.FLOAT_3 == "float3" &&
     vertexBufferFormat.FLOAT_4 == "float4"));
+var wrapMode = flash.display3D.Context3DWrapMode;
+trace("Context3DWrapMode constants: " + (wrapMode != undefined &&
+    wrapMode.CLAMP == "clamp" &&
+    wrapMode.CLAMP_U_REPEAT_V == "clamp_u_repeat_v" &&
+    wrapMode.REPEAT == "repeat" &&
+    wrapMode.REPEAT_U_CLAMP_V == "repeat_u_clamp_v"));
 trace("requestContext3D type: " + typeof stage3ds[0].requestContext3D);
 var stage3d = Stage.stage3Ds[0];
 var stage3dErrorEventCount = 0;

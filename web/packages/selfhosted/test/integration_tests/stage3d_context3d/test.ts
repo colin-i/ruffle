@@ -23,6 +23,7 @@ const EXPECTED_TRACES = [
     "Context3DTextureFormat constants: true",
     "Context3DTriangleFace constants: true",
     "Context3DVertexBufferFormat constants: true",
+    "Context3DWrapMode constants: true",
     "Stage3D error event fields: true",
     "Stage3D error event count: true",
     "Stage3D visible false: true",
