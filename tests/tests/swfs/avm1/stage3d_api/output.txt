@@ -5,6 +5,14 @@ Stage3D constructor exists: true
 Stage3D constructor rejected: true
 Context3DBlendFactor constants: true
 Context3DBufferUsage constants: true
+Context3DClearMask constants: true
+Context3DCompareMode constants: true
+Context3DMipFilter constants: true
+Context3DProfile constants: true
+Context3DProgramType constants: true
+Context3DRenderMode constants: true
+Context3DStencilAction constants: true
+Context3DTextureFilter constants: true
 requestContext3D type: function
 Stage3D error event fields: true
 Stage3D error event count: true

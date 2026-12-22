@@ -27,6 +27,61 @@ var bufferUsage = flash.display3D.Context3DBufferUsage;
 trace("Context3DBufferUsage constants: " + (bufferUsage != undefined &&
     bufferUsage.DYNAMIC_DRAW == "dynamicDraw" &&
     bufferUsage.STATIC_DRAW == "staticDraw"));
+var clearMask = flash.display3D.Context3DClearMask;
+trace("Context3DClearMask constants: " + (clearMask != undefined &&
+    clearMask.ALL == 7 &&
+    clearMask.COLOR == 1 &&
+    clearMask.DEPTH == 2 &&
+    clearMask.STENCIL == 4));
+var compareMode = flash.display3D.Context3DCompareMode;
+trace("Context3DCompareMode constants: " + (compareMode != undefined &&
+    compareMode.ALWAYS == "always" &&
+    compareMode.EQUAL == "equal" &&
+    compareMode.GREATER == "greater" &&
+    compareMode.GREATER_EQUAL == "greaterEqual" &&
+    compareMode.LESS == "less" &&
+    compareMode.LESS_EQUAL == "lessEqual" &&
+    compareMode.NEVER == "never" &&
+    compareMode.NOT_EQUAL == "notEqual"));
+var mipFilter = flash.display3D.Context3DMipFilter;
+trace("Context3DMipFilter constants: " + (mipFilter != undefined &&
+    mipFilter.MIPLINEAR == "miplinear" &&
+    mipFilter.MIPNEAREST == "mipnearest" &&
+    mipFilter.MIPNONE == "mipnone"));
+var profile = flash.display3D.Context3DProfile;
+trace("Context3DProfile constants: " + (profile != undefined &&
+    profile.BASELINE == "baseline" &&
+    profile.BASELINE_CONSTRAINED == "baselineConstrained" &&
+    profile.BASELINE_EXTENDED == "baselineExtended" &&
+    profile.STANDARD == "standard" &&
+    profile.STANDARD_CONSTRAINED == "standardConstrained" &&
+    profile.STANDARD_EXTENDED == "standardExtended"));
+var programType = flash.display3D.Context3DProgramType;
+trace("Context3DProgramType constants: " + (programType != undefined &&
+    programType.FRAGMENT == "fragment" &&
+    programType.VERTEX == "vertex"));
+var renderMode = flash.display3D.Context3DRenderMode;
+trace("Context3DRenderMode constants: " + (renderMode != undefined &&
+    renderMode.AUTO == "auto" &&
+    renderMode.SOFTWARE == "software"));
+var stencilAction = flash.display3D.Context3DStencilAction;
+trace("Context3DStencilAction constants: " + (stencilAction != undefined &&
+    stencilAction.DECREMENT_SATURATE == "decrementSaturate" &&
+    stencilAction.DECREMENT_WRAP == "decrementWrap" &&
+    stencilAction.INCREMENT_SATURATE == "incrementSaturate" &&
+    stencilAction.INCREMENT_WRAP == "incrementWrap" &&
+    stencilAction.INVERT == "invert" &&
+    stencilAction.KEEP == "keep" &&
+    stencilAction.SET == "set" &&
+    stencilAction.ZERO == "zero"));
+var textureFilter = flash.display3D.Context3DTextureFilter;
+trace("Context3DTextureFilter constants: " + (textureFilter != undefined &&
+    textureFilter.ANISOTROPIC16X == "anisotropic16x" &&
+    textureFilter.ANISOTROPIC2X == "anisotropic2x" &&
+    textureFilter.ANISOTROPIC4X == "anisotropic4x" &&
+    textureFilter.ANISOTROPIC8X == "anisotropic8x" &&
+    textureFilter.LINEAR == "linear" &&
+    textureFilter.NEAREST == "nearest"));
 trace("requestContext3D type: " + typeof stage3ds[0].requestContext3D);
 var stage3d = Stage.stage3Ds[0];
 var stage3dErrorEventCount = 0;
