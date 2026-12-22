@@ -34,6 +34,8 @@ var textureFormat = flash.display3D.Context3DTextureFormat;
 trace("Context3DTextureFormat constants: " + (textureFormat != undefined && textureFormat.BGRA == "bgra" && textureFormat.BGRA_PACKED == "bgraPacked4444" && textureFormat.BGR_PACKED == "bgrPacked565" && textureFormat.COMPRESSED == "compressed" && textureFormat.COMPRESSED_ALPHA == "compressedAlpha" && textureFormat.RGBA_HALF_FLOAT == "rgbaHalfFloat"));
 var triangleFace = flash.display3D.Context3DTriangleFace;
 trace("Context3DTriangleFace constants: " + (triangleFace != undefined && triangleFace.BACK == "back" && triangleFace.FRONT == "front" && triangleFace.FRONT_AND_BACK == "frontAndBack" && triangleFace.NONE == "none"));
+var vertexBufferFormat = flash.display3D.Context3DVertexBufferFormat;
+trace("Context3DVertexBufferFormat constants: " + (vertexBufferFormat != undefined && vertexBufferFormat.BYTES_4 == "bytes4" && vertexBufferFormat.FLOAT_1 == "float1" && vertexBufferFormat.FLOAT_2 == "float2" && vertexBufferFormat.FLOAT_3 == "float3" && vertexBufferFormat.FLOAT_4 == "float4"));
 var stage3d = Stage.stage3Ds[0];
 var stage3dErrorEventCount = 0;
 var stage3dErrorListener = function(event) {

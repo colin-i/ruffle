@@ -96,6 +96,13 @@ trace("Context3DTriangleFace constants: " + (triangleFace != undefined &&
     triangleFace.FRONT == "front" &&
     triangleFace.FRONT_AND_BACK == "frontAndBack" &&
     triangleFace.NONE == "none"));
+var vertexBufferFormat = flash.display3D.Context3DVertexBufferFormat;
+trace("Context3DVertexBufferFormat constants: " + (vertexBufferFormat != undefined &&
+    vertexBufferFormat.BYTES_4 == "bytes4" &&
+    vertexBufferFormat.FLOAT_1 == "float1" &&
+    vertexBufferFormat.FLOAT_2 == "float2" &&
+    vertexBufferFormat.FLOAT_3 == "float3" &&
+    vertexBufferFormat.FLOAT_4 == "float4"));
 trace("requestContext3D type: " + typeof stage3ds[0].requestContext3D);
 var stage3d = Stage.stage3Ds[0];
 var stage3dErrorEventCount = 0;
