@@ -8,6 +8,24 @@ import {
 import { expect } from "chai";
 
 const EXPECTED_TRACES = [
+    "Stage3D constructor exists: true",
+    "Stage3D constructor rejected: true",
+    "Context3DBlendFactor constants: true",
+    "Context3DBufferUsage constants: true",
+    "Stage3D error event fields: true",
+    "Stage3D error event count: true",
+    "Stage3D visible false: true",
+    "Stage3D visible true: true",
+    "Stage3D x property: true",
+    "Stage3D invalid x rejected: true",
+    "Stage3D y property: true",
+    "Stage3D invalid y rejected: true",
+    "requestContext3DMatchingProfiles type: function",
+    "Empty matching profiles rejected: true",
+    "Invalid matching profile entry rejected: true",
+    "Stage3D matching profiles accepted: true",
+    "Stage3D context3DCreate event: true",
+    "Stage3D onContext3DCreate callback: true",
     "Context3D enableErrorChecking true: true",
     "Context3D enableErrorChecking false: false",
     "Context3D profile: baseline",
@@ -17,14 +35,18 @@ const EXPECTED_TRACES = [
     "Context3D rectangle texture upload and binding: true",
     "Context3D default dispose clears: true",
     "Context3D old context rejects calls: true",
+    "Stage3D context3DCreate event: true",
+    "Stage3D onContext3DCreate callback: true",
     "Context3D dispose recreated: true",
     "Context3D recreated back buffer: 100x80",
     "Context3D dispose(false) clears: true",
+    "Stage3D removed listener not called: true",
+    "Stage3D context3DCreate count: true",
     "Context3D dispose test completed",
 ];
 
 for (const renderer of ["webgl", "wgpu-webgl", "webgpu"]) {
-    it(`checks Context3D properties and dispose with ${renderer}`, async function () {
+    it(`checks Stage3D visible and Context3D properties/dispose with ${renderer}`, async function () {
         await openTest(
             browser,
             "integration_tests/stage3d_context3d",

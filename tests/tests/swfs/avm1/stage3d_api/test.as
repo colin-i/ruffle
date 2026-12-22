@@ -2,8 +2,49 @@ var stage3ds = Stage.stage3Ds;
 trace("Stage3D count: " + stage3ds.length);
 trace("Stage3D[0] type: " + typeof stage3ds[0]);
 trace("Stage3D[4] is undefined: " + (stage3ds[4] == undefined));
+trace("Stage3D constructor exists: " + (flash.display.Stage3D != undefined));
+var constructedStage3D = null;
+var stage3dConstructorRejected = false;
+try {
+    constructedStage3D = new flash.display.Stage3D();
+} catch (error) {
+    stage3dConstructorRejected = true;
+}
+trace("Stage3D constructor rejected: " + stage3dConstructorRejected);
+var blendFactor = flash.display3D.Context3DBlendFactor;
+trace("Context3DBlendFactor constants: " + (blendFactor != undefined &&
+    blendFactor.DESTINATION_ALPHA == "destinationAlpha" &&
+    blendFactor.DESTINATION_COLOR == "destinationColor" &&
+    blendFactor.ONE == "one" &&
+    blendFactor.ONE_MINUS_DESTINATION_ALPHA == "oneMinusDestinationAlpha" &&
+    blendFactor.ONE_MINUS_DESTINATION_COLOR == "oneMinusDestinationColor" &&
+    blendFactor.ONE_MINUS_SOURCE_ALPHA == "oneMinusSourceAlpha" &&
+    blendFactor.ONE_MINUS_SOURCE_COLOR == "oneMinusSourceColor" &&
+    blendFactor.SOURCE_ALPHA == "sourceAlpha" &&
+    blendFactor.SOURCE_COLOR == "sourceColor" &&
+    blendFactor.ZERO == "zero"));
+var bufferUsage = flash.display3D.Context3DBufferUsage;
+trace("Context3DBufferUsage constants: " + (bufferUsage != undefined &&
+    bufferUsage.DYNAMIC_DRAW == "dynamicDraw" &&
+    bufferUsage.STATIC_DRAW == "staticDraw"));
 trace("requestContext3D type: " + typeof stage3ds[0].requestContext3D);
 var stage3d = Stage.stage3Ds[0];
+var stage3dErrorEventCount = 0;
+var stage3dErrorListener = function(event) {
+    stage3dErrorEventCount++;
+    trace("Stage3D error event fields: " +
+        (event.type == "error" &&
+        event.target == stage3d &&
+        event.currentTarget == stage3d &&
+        !event.bubbles &&
+        !event.cancelable &&
+        event.eventPhase == 2 &&
+        event.text == "test error" &&
+        event.errorID == 0));
+};
+stage3d.addEventListener("error", stage3dErrorListener);
+stage3d._dispatchContext3DError("test error");
+trace("Stage3D error event count: " + (stage3dErrorEventCount == 1));
 trace("Context3D before request is null: " + (stage3d.context3D == null));
 trace("Stage3D identity preserved: " + (Stage.stage3Ds[0] == stage3d));
 stage3d.x = 0;

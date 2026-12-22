@@ -1,0 +1,2 @@
+Stage3D renderer error event: true
+Stage3D renderer error completed: true

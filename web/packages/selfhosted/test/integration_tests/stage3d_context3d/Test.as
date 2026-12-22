@@ -1,5 +1,106 @@
+trace("Stage3D constructor exists: " + (flash.display.Stage3D != undefined));
+var constructedStage3D = null;
+var stage3dConstructorRejected = false;
+try
+{
+   constructedStage3D = new flash.display.Stage3D();
+}
+catch(e)
+{
+   stage3dConstructorRejected = true;
+}
+trace("Stage3D constructor rejected: " + stage3dConstructorRejected);
+var blendFactor = flash.display3D.Context3DBlendFactor;
+trace("Context3DBlendFactor constants: " + (blendFactor != undefined && blendFactor.DESTINATION_ALPHA == "destinationAlpha" && blendFactor.DESTINATION_COLOR == "destinationColor" && blendFactor.ONE == "one" && blendFactor.ONE_MINUS_DESTINATION_ALPHA == "oneMinusDestinationAlpha" && blendFactor.ONE_MINUS_DESTINATION_COLOR == "oneMinusDestinationColor" && blendFactor.ONE_MINUS_SOURCE_ALPHA == "oneMinusSourceAlpha" && blendFactor.ONE_MINUS_SOURCE_COLOR == "oneMinusSourceColor" && blendFactor.SOURCE_ALPHA == "sourceAlpha" && blendFactor.SOURCE_COLOR == "sourceColor" && blendFactor.ZERO == "zero"));
+var bufferUsage = flash.display3D.Context3DBufferUsage;
+trace("Context3DBufferUsage constants: " + (bufferUsage != undefined && bufferUsage.DYNAMIC_DRAW == "dynamicDraw" && bufferUsage.STATIC_DRAW == "staticDraw"));
 var stage3d = Stage.stage3Ds[0];
-stage3d.requestContext3D();
+var stage3dErrorEventCount = 0;
+var stage3dErrorListener = function(event) {
+   stage3dErrorEventCount++;
+   trace("Stage3D error event fields: " + (event.type == "error" && event.target == stage3d && event.currentTarget == stage3d && !event.bubbles && !event.cancelable && event.eventPhase == 2 && event.text == "test error" && event.errorID == 0));
+};
+stage3d.addEventListener("error", stage3dErrorListener);
+stage3d._dispatchContext3DError("test error");
+trace("Stage3D error event count: " + (stage3dErrorEventCount == 1));
+var context3DCreateEventCount = 0;
+var removedContext3DListenerFired = false;
+var removedContext3DListener = function(event) {
+   removedContext3DListenerFired = true;
+};
+stage3d.addEventListener("context3DCreate", removedContext3DListener);
+stage3d.removeEventListener("context3DCreate", removedContext3DListener);
+var context3DCreateListener = function(event) {
+   context3DCreateEventCount++;
+   trace("Stage3D context3DCreate event: " + (event.type == "context3DCreate" && event.target == stage3d && event.currentTarget == stage3d && !event.bubbles && !event.cancelable && event.eventPhase == 2));
+};
+stage3d.addEventListener("context3DCreate", context3DCreateListener);
+stage3d.addEventListener("context3DCreate", context3DCreateListener);
+stage3d.onContext3DCreate = function() {
+   trace("Stage3D onContext3DCreate callback: " + (this == stage3d && this.context3D != null));
+};
+stage3d.visible = false;
+trace("Stage3D visible false: " + (stage3d.visible == false));
+stage3d.visible = true;
+trace("Stage3D visible true: " + (stage3d.visible == true));
+stage3d.x = 10;
+trace("Stage3D x property: " + (stage3d.x == 10));
+var invalidXRejected = false;
+try
+{
+   stage3d.x = -8193;
+}
+catch(e)
+{
+   invalidXRejected = true;
+}
+trace("Stage3D invalid x rejected: " + invalidXRejected);
+stage3d.x = 0;
+stage3d.y = 20;
+trace("Stage3D y property: " + (stage3d.y == 20));
+var invalidYRejected = false;
+try
+{
+   stage3d.y = -8193;
+}
+catch(e)
+{
+   invalidYRejected = true;
+}
+trace("Stage3D invalid y rejected: " + invalidYRejected);
+stage3d.y = 0;
+trace("requestContext3DMatchingProfiles type: " + typeof stage3d.requestContext3DMatchingProfiles);
+var emptyMatchingProfilesRejected = false;
+try
+{
+   stage3d.requestContext3DMatchingProfiles(new Array());
+}
+catch(e)
+{
+   emptyMatchingProfilesRejected = true;
+}
+trace("Empty matching profiles rejected: " + emptyMatchingProfilesRejected);
+var invalidMatchingProfileRejected = false;
+try
+{
+   stage3d.requestContext3DMatchingProfiles(new Array("baseline", "invalidProfile"));
+}
+catch(e)
+{
+   invalidMatchingProfileRejected = true;
+}
+trace("Invalid matching profile entry rejected: " + invalidMatchingProfileRejected);
+var matchingProfilesAccepted = false;
+try
+{
+   stage3d.requestContext3DMatchingProfiles(new Array("baselineConstrained", "baseline"));
+   matchingProfilesAccepted = true;
+}
+catch(e)
+{
+   matchingProfilesAccepted = false;
+}
+trace("Stage3D matching profiles accepted: " + matchingProfilesAccepted);
 var phase = 0;
 var oldContext = null;
 
@@ -57,6 +158,8 @@ _root.onEnterFrame = function() {
       context3D.present();
       context3D.dispose(false);
       trace("Context3D dispose(false) clears: " + (stage3d.context3D == null));
+      trace("Stage3D removed listener not called: " + !removedContext3DListenerFired);
+      trace("Stage3D context3DCreate count: " + (context3DCreateEventCount == 2));
       trace("Context3D dispose test completed");
       _root.onEnterFrame = null;
    }
