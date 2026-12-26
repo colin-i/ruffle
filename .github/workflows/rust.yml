@@ -1,0 +1,53 @@
+name: Test Rust
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FEATURES: lzma,jpegxr,imgtests
+  TEST_OPTS: --workspace --locked --no-fail-fast -j 4
+  CARGO_INCREMENTAL: '1'
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+
+jobs:
+  build:
+    name: Test Rust stable / macos-26
+    runs-on: macos-26
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo output
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "desktop"
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Install cargo nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Run tests
+        env:
+          RUFFLE_TEST_OPTS: "--compile-mode=compile-and-verify"
+        run: cargo nextest run --profile ci --cargo-profile ci ${TEST_OPTS} --features ${FEATURES}
+
+      - name: Run doctests
+        run: cargo test --doc --profile ci ${TEST_OPTS} --features ${FEATURES}
+
+      - name: Upload images
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: swf_images_stable_macos-26
+          path: |
+            tests*/**/*.actual*.png
+            tests*/**/*.difference*.png
